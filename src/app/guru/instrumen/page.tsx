@@ -51,6 +51,7 @@ export default function GuruInstrumenSmpPage() {
   const [error, setError] = useState<string | null>(null);
   const [responses, setResponses] = useState<SupportResponseRow[]>([]);
   const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
+  const [classFilter, setClassFilter] = useState("");
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -88,40 +89,126 @@ export default function GuruInstrumenSmpPage() {
   }
 
   const activeTabMeta = TABS.find((t) => t.key === activeTab) ?? TABS[0];
-  const filtered = responses.filter((r) => r.instrumentType === activeTab);
+  const byInstrument = responses.filter((r) => r.instrumentType === activeTab);
+  const availableClasses = Array.from(new Set(byInstrument.map((r) => r.className))).sort();
+  const filtered = classFilter
+    ? byInstrument.filter((r) => r.className === classFilter)
+    : byInstrument;
   const docMeta = buildDocumentMeta(schoolBundle);
+
+  // Rekap distribusi persentase dominan untuk grafik/tabel ringkas
+  const distMap = new Map<string, { label: string; count: number }>();
+  for (const row of filtered) {
+    const key = row.result.dominantCode;
+    const prev = distMap.get(key);
+    distMap.set(key, {
+      label: row.result.dominantLabel,
+      count: (prev?.count ?? 0) + 1,
+    });
+  }
+  const distributionSummary = Array.from(distMap.entries())
+    .map(([code, val]) => ({
+      code,
+      label: val.label,
+      count: val.count,
+      percentage: filtered.length > 0 ? Math.round((val.count / filtered.length) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Instrumen Pendukung Siswa SMP"
         description="Hasil pemetaan otomatis untuk bimbingan pemilihan SMA/SMK/MA, gaya belajar VAK, ekstrakurikuler, dan tipe kepribadian."
+        badge={`${filtered.length} Responden`}
+        guide={{
+          title: "Cara Memanfaatkan Hasil Tes Pendukung",
+          steps: [
+            "Pilih salah satu dari 4 instrumen SMP (RIASEC, VAK, Kecerdasan Majemuk, atau Tipe Kepribadian).",
+            "Gunakan filter kelas untuk melihat persentase distribusi hasil dominan di kelas tertentu.",
+            "Cetak PDF atau Word ber-kop sekolah sebagai lampiran peminatan kelas IX maupun penjurusan belajar.",
+          ],
+        }}
       />
 
-      <div className="flex flex-wrap gap-2">
-        {TABS.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveTab(tab.key)}
-            className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
-              activeTab === tab.key
-                ? "bg-[var(--brand-primary)] text-white"
-                : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]"
-            }`}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.key);
+                setClassFilter("");
+              }}
+              className={`min-h-[44px] rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                activeTab === tab.key
+                  ? "bg-[var(--brand-primary)] text-white"
+                  : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {availableClasses.length > 0 && (
+          <select
+            aria-label="Filter Kelas Instrumen"
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900"
           >
-            {tab.label}
-          </button>
-        ))}
+            <option value="">Semua Kelas ({availableClasses.length})</option>
+            {availableClasses.map((cls) => (
+              <option key={cls} value={cls}>
+                Kelas {cls}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {filtered.length === 0 ? (
         <EmptyState
           title="Belum ada siswa yang mengisi instrumen ini"
-          description="Arahkan siswa kelas VII–IX membuka Portal Siswa (/akses-siswa) bagian Tes Minat & Gaya Belajar."
+          description="Arahkan siswa kelas VII–IX membuka Portal Siswa bagian Tes Minat & Gaya Belajar."
         />
       ) : (
         <div className="space-y-6">
+          {/* Rekap Distribusi Persentase Dominan */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
+            <h2 className="text-base font-bold text-slate-900">
+              Rekap Distribusi Persentase ({filtered.length} Siswa)
+            </h2>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {distributionSummary.map((item) => (
+                <div
+                  key={item.code}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span className="font-bold text-slate-900">
+                      {item.code} — {item.label}
+                    </span>
+                    <span className="font-extrabold tabular-nums text-[var(--brand-primary)]">
+                      {item.percentage}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-[var(--brand-primary)]"
+                      style={{ width: `${item.percentage}%` }}
+                    />
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    {item.count} peserta didik
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
           <div className="grid gap-4 md:grid-cols-2">
             {filtered.map((row) => (
               <article
@@ -131,9 +218,9 @@ export default function GuruInstrumenSmpPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold">{row.studentName}</h2>
-                    <p className="text-xs text-[var(--text-secondary)]">Kelas {row.className}</p>
+                    <p className="text-sm text-[var(--text-secondary)]">Kelas {row.className}</p>
                   </div>
-                  <span className="rounded-full bg-[var(--brand-soft)] px-2.5 py-1 text-xs font-bold text-[var(--brand-primary)]">
+                  <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-bold text-[var(--brand-primary)]">
                     {row.result.dominantCode}
                   </span>
                 </div>
@@ -143,7 +230,7 @@ export default function GuruInstrumenSmpPage() {
                     Pendukung: {row.result.secondaryLabel}
                   </div>
                 )}
-                <p className="mt-3 rounded-xl bg-[var(--surface-canvas)] p-3 text-xs leading-relaxed">
+                <p className="mt-3 rounded-xl bg-[var(--surface-canvas)] p-3.5 text-sm leading-relaxed">
                   {row.result.smpRecommendation}
                 </p>
               </article>

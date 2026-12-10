@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { BookOpenCheck, Plus, Save, Sparkles } from "lucide-react";
+import { BookOpenCheck, Check, Copy, Plus, Save, Sparkles } from "lucide-react";
 import type { NetriClass, RplApproach, RplDocument } from "@/contracts";
 import {
   buildDocumentMeta,
@@ -151,6 +151,8 @@ export default function RplBkPage() {
     null
   );
   const [saving, setSaving] = useState(false);
+  const [copiedEval, setCopiedEval] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"form" | "preview">("form");
 
   async function loadData() {
     setLoading(true);
@@ -350,23 +352,49 @@ export default function RplBkPage() {
     toast.success("Berkas RPL .docx berhasil diunduh.");
   }
 
+  async function handleCopyEvalLink() {
+    const url = `${window.location.origin}/form-penilaian?peran=siswa`;
+    await navigator.clipboard.writeText(url);
+    setCopiedEval(true);
+    toast.success("Tautan Evaluasi Klasikal Siswa berhasil disalin.");
+    setTimeout(() => setCopiedEval(false), 2000);
+  }
+
   return (
     <div className="space-y-6">
       <OfflineStatusBanner />
 
       <PageHeader
         title="RPL Bimbingan dan Konseling"
-        description="Penyusunan Rencana Pelaksanaan Layanan terstruktur tanpa kode HTML mentah, mendukung pendekatan POP BK SMP, Deep Learning, dan Kurikulum Berbasis Cinta (KBC)."
+        description="Penyusunan Rencana Pelaksanaan Layanan terstruktur mendukung pendekatan POP BK SMP, Deep Learning, dan Kurikulum Berbasis Cinta (KBC)."
         badge="Permendikbud 111/2014"
+        guide={{
+          title: "Cara Menyusun & Evaluasi RPL",
+          steps: [
+            "Pilih draf RPL yang tersedia atau klik Tambah RPL untuk membuat pertemuan baru.",
+            "Pilih pendekatan (POP BK, Deep Learning, atau KBC) dan lengkapi tujuan serta langkah kegiatan.",
+            "Setelah mengajar di kelas, bagikan Tautan Evaluasi Siswa untuk merekam umpan balik hasil layanan.",
+          ],
+        }}
         actions={
-          <button
-            type="button"
-            onClick={handleAddNewRpl}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-white px-4 py-2 text-xs font-bold text-slate-800 shadow-xs transition-colors hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
-          >
-            <Plus className="h-4 w-4" />
-            Tambah RPL Baru
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyEvalLink()}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {copiedEval ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+              {copiedEval ? "Tautan Evaluasi Disalin" : "Salin Tautan Evaluasi"}
+            </button>
+            <button
+              type="button"
+              onClick={handleAddNewRpl}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-white px-4 py-2 text-sm font-bold text-slate-800 shadow-xs transition-colors hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
+            >
+              <Plus className="h-4 w-4" />
+              Tambah RPL
+            </button>
+          </div>
         }
       />
 
@@ -374,258 +402,286 @@ export default function RplBkPage() {
       {!loading && error && <ErrorState message={error} onRetry={loadData} />}
 
       {!loading && !error && activeDoc && (
-        <div className="grid gap-6 xl:grid-cols-12">
-          {/* Kolom Form Terstruktur RPL */}
-          <form
-            onSubmit={handleSaveRpl}
-            className="min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs xl:col-span-5"
-          >
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                Daftar Dokumen RPL ({docs.length})
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {docs.map((d, idx) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => handleSelectDoc(idx)}
-                    className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
-                      idx === activeIndex
-                        ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900"
-                        : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
-                    }`}
-                  >
-                    {d.approach} — {d.topicTitle.slice(0, 26)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Pendekatan Pedagogik</span>
-                <select
-                  value={activeDoc.approach}
-                  onChange={(e) => handleSwitchApproach(e.target.value as RplApproach)}
-                  className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                >
-                  <option value="POPBK">POP BK SMP</option>
-                  <option value="DL">Deep Learning (DL)</option>
-                  <option value="KBC">Kurikulum Berbasis Cinta (KBC)</option>
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Sasaran Kelas</span>
-                <select
-                  value={activeDoc.netriClassId}
-                  onChange={(e) => updateActiveDoc({ netriClassId: e.target.value })}
-                  className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                >
-                  {classes.length > 0 ? (
-                    classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        Kelas {c.name} ({c.gradeLevel})
-                      </option>
-                    ))
-                  ) : (
-                    <option value={activeDoc.netriClassId}>{activeDoc.netriClassId}</option>
-                  )}
-                </select>
-              </label>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Komponen Layanan</span>
-                <select
-                  value={fields.komponenLayanan}
-                  onChange={(e) => updateField("komponenLayanan", e.target.value)}
-                  className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
-                >
-                  <option value="Layanan Dasar (Bimbingan Klasikal)">Layanan Dasar</option>
-                  <option value="Layanan Peminatan dan Perencanaan Individual">
-                    Peminatan &amp; Perencanaan Individual
-                  </option>
-                  <option value="Layanan Responsif (Konseling)">Layanan Responsif</option>
-                  <option value="Dukungan Sistem">Dukungan Sistem</option>
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Bidang Layanan</span>
-                <select
-                  value={fields.bidangLayanan}
-                  onChange={(e) => updateField("bidangLayanan", e.target.value)}
-                  className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
-                >
-                  <option value="Pribadi">Pribadi</option>
-                  <option value="Sosial">Sosial</option>
-                  <option value="Pribadi & Sosial">Pribadi &amp; Sosial</option>
-                  <option value="Belajar">Belajar</option>
-                  <option value="Karier">Karier</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">Topik / Judul Layanan</span>
-              <input
-                value={activeDoc.topicTitle}
-                onChange={(e) => updateActiveDoc({ topicTitle: e.target.value })}
-                required
-                className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">
-                Capaian Layanan / Standar Kompetensi Kemandirian
-              </span>
-              <input
-                value={activeDoc.alurCapaian}
-                onChange={(e) => updateActiveDoc({ alurCapaian: e.target.value })}
-                required
-                className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
-              />
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Alokasi Waktu</span>
-                <input
-                  value={fields.alokasiWaktu}
-                  onChange={(e) => updateField("alokasiWaktu", e.target.value)}
-                  className="min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Fungsi Layanan</span>
-                <input
-                  value={fields.fungsiLayanan}
-                  onChange={(e) => updateField("fungsiLayanan", e.target.value)}
-                  className="min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
-                />
-              </label>
-            </div>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">Tujuan Umum</span>
-              <textarea
-                rows={2}
-                value={fields.tujuanUmum}
-                onChange={(e) => updateField("tujuanUmum", e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-2.5 text-xs leading-relaxed text-slate-900"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">Tujuan Khusus</span>
-              <textarea
-                rows={3}
-                value={fields.tujuanKhusus}
-                onChange={(e) => updateField("tujuanKhusus", e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-2.5 text-xs leading-relaxed text-slate-900"
-              />
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Metode / Teknik</span>
-                <input
-                  value={fields.metodeTeknik}
-                  onChange={(e) => updateField("metodeTeknik", e.target.value)}
-                  className="min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Media / Alat</span>
-                <input
-                  value={fields.mediaAlat}
-                  onChange={(e) => updateField("mediaAlat", e.target.value)}
-                  className="min-h-[40px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
-                />
-              </label>
-            </div>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">1. Tahap Awal / Pendahuluan</span>
-              <textarea
-                rows={2}
-                value={fields.tahapAwal}
-                onChange={(e) => updateField("tahapAwal", e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-2.5 text-xs leading-relaxed text-slate-900"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-700">
-                  2. Tahap Inti ({activeDoc.approach})
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateField("tahapInti", CORE_STAGE_TEMPLATES[activeDoc.approach])
-                  }
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  Gunakan Kerangka {activeDoc.approach}
-                </button>
-              </div>
-              <textarea
-                rows={4}
-                value={fields.tahapInti}
-                onChange={(e) => updateField("tahapInti", e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-2.5 text-xs leading-relaxed text-slate-900"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">3. Tahap Penutup</span>
-              <textarea
-                rows={2}
-                value={fields.tahapPenutup}
-                onChange={(e) => updateField("tahapPenutup", e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-2.5 text-xs leading-relaxed text-slate-900"
-              />
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Evaluasi Proses</span>
-                <textarea
-                  rows={2}
-                  value={fields.evaluasiProses}
-                  onChange={(e) => updateField("evaluasiProses", e.target.value)}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-2.5 text-xs leading-relaxed text-slate-900"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Evaluasi Hasil</span>
-                <textarea
-                  rows={2}
-                  value={fields.evaluasiHasil}
-                  onChange={(e) => updateField("evaluasiHasil", e.target.value)}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-2.5 text-xs leading-relaxed text-slate-900"
-                />
-              </label>
-            </div>
-
+        <div className="space-y-4">
+          <div className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
             <button
-              type="submit"
-              disabled={saving}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              type="button"
+              onClick={() => setMobilePane("form")}
+              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
+                mobilePane === "form" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
+              }`}
             >
-              <Save className="h-4 w-4" />
-              {saving ? "Menyimpan..." : "Simpan RPL BK ke Database"}
+              1. Isi Formulir
             </button>
-          </form>
+            <button
+              type="button"
+              onClick={() => setMobilePane("preview")}
+              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
+                mobilePane === "preview" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
+              }`}
+            >
+              2. Pratinjau &amp; Cetak
+            </button>
+          </div>
 
-          {/* Pratinjau RPL Resmi Berstandar Kemendikbud */}
-          <div className="min-w-0 xl:col-span-7">
+          <div className="grid gap-6 xl:grid-cols-12">
+            {/* Kolom Form Terstruktur RPL */}
+            <form
+              onSubmit={handleSaveRpl}
+              className={`min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs xl:col-span-5 ${
+                mobilePane === "form" ? "block" : "hidden xl:block"
+              }`}
+            >
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Daftar Dokumen RPL ({docs.length})
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {docs.map((d, idx) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => handleSelectDoc(idx)}
+                      className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-all ${
+                        idx === activeIndex
+                          ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900"
+                          : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
+                      }`}
+                    >
+                      {d.approach} — {d.topicTitle}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Pendekatan Pedagogik</span>
+                  <select
+                    value={activeDoc.approach}
+                    onChange={(e) => handleSwitchApproach(e.target.value as RplApproach)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  >
+                    <option value="POPBK">POP BK SMP</option>
+                    <option value="DL">Deep Learning (DL)</option>
+                    <option value="KBC">Kurikulum Berbasis Cinta (KBC)</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Sasaran Kelas</span>
+                  <select
+                    value={activeDoc.netriClassId}
+                    onChange={(e) => updateActiveDoc({ netriClassId: e.target.value })}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  >
+                    {classes.length > 0 ? (
+                      classes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Kelas {c.name} ({c.gradeLevel})
+                        </option>
+                      ))
+                    ) : (
+                      <option value={activeDoc.netriClassId}>{activeDoc.netriClassId}</option>
+                    )}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Komponen Layanan</span>
+                  <select
+                    value={fields.komponenLayanan}
+                    onChange={(e) => updateField("komponenLayanan", e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                  >
+                    <option value="Layanan Dasar (Bimbingan Klasikal)">Layanan Dasar</option>
+                    <option value="Layanan Peminatan dan Perencanaan Individual">
+                      Peminatan &amp; Perencanaan Individual
+                    </option>
+                    <option value="Layanan Responsif (Konseling)">Layanan Responsif</option>
+                    <option value="Dukungan Sistem">Dukungan Sistem</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Bidang Layanan</span>
+                  <select
+                    value={fields.bidangLayanan}
+                    onChange={(e) => updateField("bidangLayanan", e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                  >
+                    <option value="Pribadi">Pribadi</option>
+                    <option value="Sosial">Sosial</option>
+                    <option value="Pribadi & Sosial">Pribadi &amp; Sosial</option>
+                    <option value="Belajar">Belajar</option>
+                    <option value="Karier">Karier</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">Topik / Judul Layanan</span>
+                <input
+                  value={activeDoc.topicTitle}
+                  onChange={(e) => updateActiveDoc({ topicTitle: e.target.value })}
+                  required
+                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">
+                  Capaian Layanan / Standar Kompetensi Kemandirian
+                </span>
+                <input
+                  value={activeDoc.alurCapaian}
+                  onChange={(e) => updateActiveDoc({ alurCapaian: e.target.value })}
+                  required
+                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                />
+              </label>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Alokasi Waktu</span>
+                  <input
+                    value={fields.alokasiWaktu}
+                    onChange={(e) => updateField("alokasiWaktu", e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Fungsi Layanan</span>
+                  <input
+                    value={fields.fungsiLayanan}
+                    onChange={(e) => updateField("fungsiLayanan", e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">Tujuan Umum</span>
+                <textarea
+                  rows={2}
+                  value={fields.tujuanUmum}
+                  onChange={(e) => updateField("tujuanUmum", e.target.value)}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">Tujuan Khusus</span>
+                <textarea
+                  rows={3}
+                  value={fields.tujuanKhusus}
+                  onChange={(e) => updateField("tujuanKhusus", e.target.value)}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                />
+              </label>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Metode / Teknik</span>
+                  <input
+                    value={fields.metodeTeknik}
+                    onChange={(e) => updateField("metodeTeknik", e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Media / Alat</span>
+                  <input
+                    value={fields.mediaAlat}
+                    onChange={(e) => updateField("mediaAlat", e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">1. Tahap Awal / Pendahuluan</span>
+                <textarea
+                  rows={2}
+                  value={fields.tahapAwal}
+                  onChange={(e) => updateField("tahapAwal", e.target.value)}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">
+                    2. Tahap Inti ({activeDoc.approach})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateField("tahapInti", CORE_STAGE_TEMPLATES[activeDoc.approach])
+                    }
+                    className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Isi Kerangka {activeDoc.approach}
+                  </button>
+                </div>
+                <textarea
+                  rows={4}
+                  value={fields.tahapInti}
+                  onChange={(e) => updateField("tahapInti", e.target.value)}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">3. Tahap Penutup</span>
+                <textarea
+                  rows={2}
+                  value={fields.tahapPenutup}
+                  onChange={(e) => updateField("tahapPenutup", e.target.value)}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                />
+              </label>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Evaluasi Proses</span>
+                  <textarea
+                    rows={2}
+                    value={fields.evaluasiProses}
+                    onChange={(e) => updateField("evaluasiProses", e.target.value)}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Evaluasi Hasil</span>
+                  <textarea
+                    rows={2}
+                    value={fields.evaluasiHasil}
+                    onChange={(e) => updateField("evaluasiHasil", e.target.value)}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? "Menyimpan..." : "Simpan RPL BK"}
+              </button>
+            </form>
+
+            {/* Pratinjau RPL Resmi Berstandar Kemendikbud */}
+            <div
+              className={`min-w-0 xl:col-span-7 ${
+                mobilePane === "preview" ? "block" : "hidden xl:block"
+              }`}
+            >
             {schoolMeta && (
               <PaperPreview
                 title="RENCANA PELAKSANAAN LAYANAN (RPL) BIMBINGAN DAN KONSELING"
@@ -781,6 +837,7 @@ export default function RplBkPage() {
                 </div>
               </PaperPreview>
             )}
+            </div>
           </div>
         </div>
       )}

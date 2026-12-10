@@ -56,6 +56,7 @@ export default function ProgramBkPage() {
     null
   );
   const [saving, setSaving] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"form" | "preview">("form");
 
   async function loadData() {
     setLoading(true);
@@ -215,76 +216,112 @@ export default function ProgramBkPage() {
         title="Program Tahunan Bimbingan dan Konseling"
         description="Dokumen induk Program Layanan BK berstandar Permendikbud No. 111 Tahun 2014 untuk SMP Negeri 3 Cibungbulang."
         badge="Permendikbud 111/2014"
+        guide={{
+          title: "Cara Menyusun Program Tahunan BK",
+          steps: [
+            "Sunting Bab III (Visi & Misi) dan Bab IV (Deskripsi Kebutuhan Siswa) pada kolom formulir.",
+            "Identitas sekolah, NPSN, dan jumlah peserta didik ditarik otomatis dari data Netri.",
+            "Klik Simpan Program BK lalu unduh dokumen lengkap dalam format PDF atau Word ber-kop resmi.",
+          ],
+        }}
       />
 
       {loading && <LoadingSkeleton rows={3} />}
       {!loading && error && <ErrorState message={error} onRetry={loadData} />}
 
       {!loading && !error && doc && (
-        <div className="grid gap-6 xl:grid-cols-12">
-          {/* Form Penyuntingan */}
-          <form
-            onSubmit={handleSave}
-            className="min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs xl:col-span-5"
-          >
-            <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
-              <BookMarked className="h-4 w-4 text-[var(--brand-primary)]" />
-              <h2 className="text-sm font-bold text-slate-900">
-                Penyuntingan Bab III &amp; IV Program BK
-              </h2>
-            </div>
-
-            <div className="rounded-xl border border-blue-200/80 bg-blue-50/60 p-3.5 text-xs text-slate-700 space-y-1">
-              <p className="font-bold text-blue-950">
-                {netriSchool?.name || "SMP Negeri 3 Cibungbulang"} (NPSN:{" "}
-                {netriSchool?.npsn || "20200602"})
-              </p>
-              <p>
-                Tahun Ajaran {doc.academicYear} • Semester {doc.semester} •{" "}
-                {totalStudents || 884} Peserta Didik ({classes.length || 22} Kelas)
-              </p>
-            </div>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">
-                BAB III. Visi dan Misi Bimbingan dan Konseling
-              </span>
-              <textarea
-                rows={7}
-                value={visionText}
-                onChange={(e) => setVisionText(e.target.value)}
-                required
-                placeholder="Tuliskan visi dan misi layanan BK secara lugas..."
-                className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-slate-700">
-                BAB IV. Deskripsi Kebutuhan Peserta Didik (Berdasarkan IMU-PD)
-              </span>
-              <textarea
-                rows={8}
-                value={needText}
-                onChange={(e) => setNeedText(e.target.value)}
-                required
-                placeholder="Uraikan ringkasan profil kebutuhan kelas VII, VIII, dan IX..."
-                className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-              />
-            </label>
-
+        <div className="space-y-4">
+          <div className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
             <button
-              type="submit"
-              disabled={saving}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              type="button"
+              onClick={() => setMobilePane("form")}
+              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
+                mobilePane === "form" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
+              }`}
             >
-              <Save className="h-4 w-4" />
-              {saving ? "Menyimpan..." : "Simpan Program Tahunan BK"}
+              1. Isi Formulir
             </button>
-          </form>
+            <button
+              type="button"
+              onClick={() => setMobilePane("preview")}
+              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
+                mobilePane === "preview" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
+              }`}
+            >
+              2. Pratinjau &amp; Cetak
+            </button>
+          </div>
 
-          {/* Pratinjau Cetak */}
-          <div className="min-w-0 xl:col-span-7">
+          <div className="grid gap-6 xl:grid-cols-12">
+            {/* Form Penyuntingan */}
+            <form
+              onSubmit={handleSave}
+              className={`min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs xl:col-span-5 ${
+                mobilePane === "form" ? "block" : "hidden xl:block"
+              }`}
+            >
+              <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+                <BookMarked className="h-4 w-4 text-[var(--brand-primary)]" />
+                <h2 className="text-base font-bold text-slate-900">
+                  Penyuntingan Bab III &amp; IV Program BK
+                </h2>
+              </div>
+
+              <div className="space-y-1 rounded-xl border border-blue-200/80 bg-blue-50/60 p-3.5 text-sm text-slate-700">
+                <p className="font-bold text-blue-950">
+                  {netriSchool?.name || "SMP Negeri 3 Cibungbulang"} (NPSN:{" "}
+                  {netriSchool?.npsn || "20200602"})
+                </p>
+                <p>
+                  Tahun Ajaran {doc.academicYear} • Semester {doc.semester} •{" "}
+                  {totalStudents || 884} Peserta Didik ({classes.length || 22} Kelas)
+                </p>
+              </div>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">
+                  BAB III. Visi dan Misi Bimbingan dan Konseling
+                </span>
+                <textarea
+                  rows={7}
+                  value={visionText}
+                  onChange={(e) => setVisionText(e.target.value)}
+                  required
+                  placeholder="Contoh: Terwujudnya kemandirian peserta didik..."
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">
+                  BAB IV. Deskripsi Kebutuhan Peserta Didik (Berdasarkan IMU-PD)
+                </span>
+                <textarea
+                  rows={8}
+                  value={needText}
+                  onChange={(e) => setNeedText(e.target.value)}
+                  required
+                  placeholder="Contoh: Berdasarkan angket IMU-PD semester ini..."
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? "Menyimpan..." : "Simpan Program BK"}
+              </button>
+            </form>
+
+            {/* Pratinjau Cetak */}
+            <div
+              className={`min-w-0 xl:col-span-7 ${
+                mobilePane === "preview" ? "block" : "hidden xl:block"
+              }`}
+            >
             {schoolMeta && (
               <PaperPreview
                 title="PROGRAM TAHUNAN BIMBINGAN DAN KONSELING"
@@ -399,6 +436,7 @@ export default function ProgramBkPage() {
                 </div>
               </PaperPreview>
             )}
+            </div>
           </div>
         </div>
       )}

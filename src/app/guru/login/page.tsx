@@ -84,14 +84,14 @@ export default function GuruLoginPage() {
       <div className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-5 sm:px-6">
         <Link
           href="/"
-          className="inline-flex min-h-[38px] items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[var(--brand-primary)]"
+          className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-[var(--brand-primary)]"
         >
           <ArrowLeft className="h-4 w-4" />
           Kembali ke Beranda
         </Link>
         <Link
           href="/akses-siswa"
-          className="inline-flex min-h-[38px] items-center rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[var(--brand-primary)] shadow-xs hover:bg-[var(--brand-soft)]"
+          className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[var(--brand-primary)] shadow-xs hover:bg-[var(--brand-soft)]"
         >
           Portal Siswa
         </Link>
@@ -114,10 +114,10 @@ export default function GuruLoginPage() {
                   className="h-12 w-12 object-contain"
                 />
                 <div className="pl-1">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--brand-primary)]">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[var(--brand-primary)]">
                     Dinas Pendidikan Kab. Bogor
                   </div>
-                  <div className="text-sm font-extrabold text-slate-900">
+                  <div className="text-base font-extrabold text-slate-900">
                     SMP Negeri 3 Cibungbulang
                   </div>
                 </div>
@@ -133,18 +133,18 @@ export default function GuruLoginPage() {
               </p>
             </div>
 
-            <ul className="mt-8 space-y-2.5 text-xs font-medium text-slate-700">
-              <li className="flex items-center gap-2">
+            <ul className="mt-8 space-y-3 text-sm font-medium text-slate-700">
+              <li className="flex items-center gap-2.5">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
-                Masuk langsung menggunakan akun Guru BK Netri SMS
+                Masuk memakai akun resmi sekolah Anda
               </li>
-              <li className="flex items-center gap-2">
+              <li className="flex items-center gap-2.5">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
-                Dokumen Program BK, RPL (POPBK/DL/KBC), dan Surat Dinas ber-Kop Resmi
+                Dokumen Program BK, RPL, dan Surat Dinas ber-Kop Resmi
               </li>
-              <li className="flex items-center gap-2">
+              <li className="flex items-center gap-2.5">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
-                Catatan konseling dan kronologi siswa terlindungi enkripsi server
+                Catatan konseling dan kronologi siswa tersimpan rahasia oleh sekolah
               </li>
             </ul>
           </section>
@@ -157,7 +157,7 @@ export default function GuruLoginPage() {
               </div>
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Masuk Akun Guru BK</h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-sm text-slate-600">
                   Khusus Ibu Nika Musrifah, S.Pd &amp; Administrator Sekolah
                 </p>
               </div>
@@ -166,13 +166,13 @@ export default function GuruLoginPage() {
             <form onSubmit={handleSubmit} className="mt-6 space-y-4">
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="font-semibold text-slate-800">
-                  Username Netri / NIP / Email
+                  Username / NIP
                 </span>
                 <input
                   type="text"
                   required
                   autoComplete="username"
-                  placeholder="nika.musrifah"
+                  placeholder="Contoh: nika.musrifah"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:ring-4 focus:ring-[var(--brand-ring)]"
@@ -186,7 +186,7 @@ export default function GuruLoginPage() {
                     type={showPassword ? "text" : "password"}
                     required
                     autoComplete="current-password"
-                    placeholder="Masukkan kata sandi akun Netri"
+                    placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white pl-3.5 pr-11 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:ring-4 focus:ring-[var(--brand-ring)]"
@@ -195,7 +195,7 @@ export default function GuruLoginPage() {
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? "Sembunyikan sandi" : "Tampilkan sandi"}
-                    className="absolute right-2 flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+                    className="absolute right-1.5 flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -209,7 +209,7 @@ export default function GuruLoginPage() {
               {errorMessage && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
                 >
                   {errorMessage}
                 </div>
@@ -221,21 +221,26 @@ export default function GuruLoginPage() {
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-3 text-sm font-semibold text-white shadow-xs hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
               >
                 <LockKeyhole className="h-4 w-4" />
-                {submitting ? "Memeriksa Kredensial..." : "Masuk ke Panel Guru BK"}
+                {submitting ? "Memeriksa Akun..." : "Masuk Panel Guru"}
               </button>
             </form>
 
             {dataMode === "mock" ? (
-              <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">
-                <span className="font-semibold text-slate-800">Mode Uji Lokal:</span>{" "}
+              <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3.5 text-sm text-slate-700">
+                <span className="font-semibold text-slate-900">Mode Uji Lokal:</span>{" "}
                 Username <span className="font-semibold text-[var(--brand-primary)]">nika.musrifah</span> • Sandi{" "}
                 <span className="font-semibold">gurubk2026</span>
               </div>
             ) : (
-              <p className="mt-5 text-xs leading-relaxed text-slate-500">
-                Gunakan username dan kata sandi akun Netri SMS Anda (contoh:{" "}
-                <span className="font-semibold text-slate-700">nika.musrifah</span>).
-              </p>
+              <div className="mt-5 space-y-1.5 text-sm leading-relaxed text-slate-600">
+                <p>
+                  Gunakan username dan kata sandi akun Netri sekolah (contoh:{" "}
+                  <span className="font-semibold text-slate-800">nika.musrifah</span>).
+                </p>
+                <p className="text-xs text-slate-500">
+                  Lupa kata sandi? Hubungi Operator sekolah untuk mengatur ulang akun Anda.
+                </p>
+              </div>
             )}
           </section>
         </div>

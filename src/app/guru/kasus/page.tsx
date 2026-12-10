@@ -61,7 +61,13 @@ interface LetterTemplateData {
   table: { headers: string[]; rows: string[][] };
 }
 
-function buildOfficialLetterContent(letter: StoredWarningLetter): LetterTemplateData {
+function buildOfficialLetterContent(
+  letter: StoredWarningLetter,
+  homeroomTeacherName?: string | null
+): LetterTemplateData {
+  const waliLabel = homeroomTeacherName
+    ? `Wali Kelas ${letter.className} (${homeroomTeacherName})`
+    : `Wali Kelas ${letter.className}`;
   const issuedStr = formatIndonesianDate(letter.issuedDate);
   const nisDisplay = letter.studentNis || "Terdaftar di Netri SMS";
   const parentDisplay =
@@ -125,7 +131,7 @@ function buildOfficialLetterContent(letter: StoredWarningLetter): LetterTemplate
           ["Tempat Pertemuan", apptLocation],
         ],
       },
-      tembusan: ["Wali Kelas Terkait", "Arsip Bimbingan dan Konseling"],
+      tembusan: [waliLabel, "Arsip Bimbingan dan Konseling"],
     };
   }
 
@@ -160,7 +166,7 @@ function buildOfficialLetterContent(letter: StoredWarningLetter): LetterTemplate
           ["Alamat Orang Tua / Wali", addressDisplay],
         ],
       },
-      tembusan: ["Wali Kelas Terkait", "Orang Tua / Wali Peserta Didik", "Arsip BK"],
+      tembusan: [waliLabel, "Orang Tua / Wali Peserta Didik", "Arsip BK"],
     };
   }
 
@@ -201,7 +207,7 @@ function buildOfficialLetterContent(letter: StoredWarningLetter): LetterTemplate
       ],
     },
     tembusan: [
-      "Wali Kelas terkait",
+      waliLabel,
       "Orang Tua / Wali Peserta Didik",
       "Arsip Bimbingan dan Konseling",
     ],
@@ -246,6 +252,8 @@ export default function KasusSuratPage() {
   const [parentAddress, setParentAddress] = useState("");
   const [reasonSummary, setReasonSummary] = useState("");
   const [savingLetter, setSavingLetter] = useState(false);
+  const [formTab, setFormTab] = useState<"catat" | "surat" | "arsip">("catat");
+  const [mobilePane, setMobilePane] = useState<"form" | "preview">("form");
 
   async function loadAll() {
     setLoading(true);
@@ -372,7 +380,7 @@ export default function KasusSuratPage() {
         throw new Error(json.error?.message || "Gagal menyimpan catatan kasus.");
       }
       setChronology("");
-      toast.success("Catatan kasus pembinaan tersimpan aman (terenkripsi AES-256).");
+      toast.success("Catatan kasus pembinaan tersimpan aman di arsip rahasia.");
       await loadAll();
     } catch (err) {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -465,9 +473,18 @@ export default function KasusSuratPage() {
     [letters, selectedLetterId]
   );
 
+  const selectedHomeroomName = useMemo(() => {
+    if (!selectedLetter) return null;
+    const matchedClass = classes.find((c) => c.name === selectedLetter.className);
+    return matchedClass?.homeroomTeacherName ?? null;
+  }, [selectedLetter, classes]);
+
   const selectedTemplate = useMemo(
-    () => (selectedLetter ? buildOfficialLetterContent(selectedLetter) : null),
-    [selectedLetter]
+    () =>
+      selectedLetter
+        ? buildOfficialLetterContent(selectedLetter, selectedHomeroomName)
+        : null,
+    [selectedLetter, selectedHomeroomName]
   );
 
   const selectedLetterMeta: LetterMetaItem[] = useMemo(() => {
@@ -481,7 +498,8 @@ export default function KasusSuratPage() {
 
   async function handleExportLetterDocx(letter: StoredWarningLetter) {
     if (!schoolMeta) return;
-    const tpl = buildOfficialLetterContent(letter);
+    const matchedClass = classes.find((c) => c.name === letter.className);
+    const tpl = buildOfficialLetterContent(letter, matchedClass?.homeroomTeacherName);
     await exportDocumentToDocx({
       filename: `${letter.letterType}_${letter.studentName.replace(/\s+/g, "_")}`,
       paperSize: schoolMeta.printSettings.paperSize,
@@ -526,405 +544,473 @@ export default function KasusSuratPage() {
 
       <PageHeader
         title="Pembinaan Kasus & Surat Resmi BK"
-        description="Catatan kasus terenkripsi dengan pendekatan pembinaan edukatif tanpa sistem poin, serta penerbitan Surat Panggilan Orang Tua, Surat Perjanjian, dan SP 1–3 berstandar Tata Naskah Dinas Pemkab Bogor."
-        badge="884 Siswa • Non-Poin"
+        description="Catatan kasus rahasia berbasis pembinaan edukatif tanpa poin pelanggaran, disertai penerbitan Surat Panggilan, Surat Perjanjian, dan SP 1–3."
+        badge="Pembinaan Non-Poin"
+        guide={{
+          title: "Alur Pembinaan Kasus & Penerbitan Surat",
+          steps: [
+            "Gunakan tab Catat Kasus untuk merekam kronologi kejadian dan tahap pembinaan awal.",
+            "Pindah ke tab Terbitkan Surat untuk membuat Surat Panggilan Orang Tua, Perjanjian, atau SP 1–3 dengan tembusan otomatis ke Wali Kelas.",
+            "Pilih arsip surat di sebelah kanan untuk melihat pratinjau kop resmi lalu unduh PDF atau Word.",
+          ],
+        }}
       />
 
       {loading && <LoadingSkeleton rows={4} />}
       {!loading && error && <ErrorState message={error} onRetry={loadAll} />}
 
       {!loading && !error && (
-        <div className="grid gap-6 xl:grid-cols-12">
-          {/* Kolom Form Kasus & Terbitkan Surat */}
-          <div className="min-w-0 space-y-6 xl:col-span-5">
-            {/* Form 1: Catat Kasus Pembinaan */}
-            <form
-              onSubmit={handleCreateCase}
-              className="min-w-0 w-full space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs"
+        <div className="space-y-4">
+          {/* Switcher Tampilan Mobile (< xl) */}
+          <div className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
+            <button
+              type="button"
+              onClick={() => setMobilePane("form")}
+              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
+                mobilePane === "form"
+                  ? "bg-[var(--brand-primary)] text-white"
+                  : "text-slate-600"
+              }`}
             >
-              <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
-                <ShieldAlert className="h-4 w-4 text-amber-600" />
-                <h2 className="text-sm font-bold text-slate-900">
-                  1. Catat Kasus Pembinaan Baru
-                </h2>
-              </div>
-
-              <StudentPicker
-                classes={classes}
-                value={caseStudent?.id ?? ""}
-                selectedStudent={caseStudent}
-                onSelect={setCaseStudent}
-                label="Peserta Didik Terkait"
-              />
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700">Tanggal Kejadian</span>
-                  <input
-                    type="date"
-                    value={incidentDate}
-                    onChange={(e) => setIncidentDate(e.target.value)}
-                    required
-                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                  />
-                </label>
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700">Tahap Pembinaan</span>
-                  <select
-                    value={escalationLevel}
-                    onChange={(e) =>
-                      setEscalationLevel(e.target.value as EscalationLevel)
-                    }
-                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                  >
-                    {Object.entries(ESCALATION_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Kategori Masalah</span>
-                <input
-                  value={caseCategory}
-                  onChange={(e) => setCaseCategory(e.target.value)}
-                  required
-                  placeholder="Contoh: Kehadiran & Kedisiplinan / Relasi Sosial"
-                  className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">
-                  Kronologi Factual &amp; Rencana Pendampingan (Terenkripsi)
-                </span>
-                <textarea
-                  rows={3}
-                  required
-                  value={chronology}
-                  onChange={(e) => setChronology(e.target.value)}
-                  placeholder="Catat kronologi objektif serta langkah pembinaan awal..."
-                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <button
-                type="submit"
-                disabled={savingCase || !caseStudent}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-700 disabled:opacity-60"
-              >
-                <Plus className="h-4 w-4" />
-                {savingCase ? "Menyimpan..." : "Simpan Catatan Kasus"}
-              </button>
-            </form>
-
-            {/* Form 2: Terbitkan Surat Resmi */}
-            <form
-              onSubmit={handleIssueLetter}
-              className="min-w-0 w-full space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs"
+              1. Isi Formulir
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane("preview")}
+              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
+                mobilePane === "preview"
+                  ? "bg-[var(--brand-primary)] text-white"
+                  : "text-slate-600"
+              }`}
             >
-              <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
-                <FileWarning className="h-4 w-4 text-rose-600" />
-                <h2 className="text-sm font-bold text-slate-900">
-                  2. Terbitkan Surat Resmi BK (421.3/...)
-                </h2>
-              </div>
-
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">
-                  Dasar Kasus Pembinaan
-                </span>
-                <select
-                  value={caseRecordId}
-                  onChange={(e) => handleSelectCaseForLetter(e.target.value)}
-                  className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                >
-                  {cases.length === 0 ? (
-                    <option value="">Belum ada kasus tercatat</option>
-                  ) : (
-                    cases.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.studentName} ({c.className}) — {c.caseCategory}
-                      </option>
-                    ))
-                  )}
-                </select>
-              </label>
-
-              <StudentPicker
-                classes={classes}
-                value={letterStudent?.id ?? ""}
-                selectedStudent={letterStudent}
-                onSelect={setLetterStudent}
-                label="Peserta Didik Penerima Surat"
-              />
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700">Jenis Surat Resmi</span>
-                  <select
-                    value={letterType}
-                    onChange={(e) =>
-                      setLetterType(e.target.value as WarningLetterType)
-                    }
-                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                  >
-                    {Object.entries(LETTER_TYPE_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700">Tanggal Surat</span>
-                  <input
-                    type="date"
-                    value={issuedDate}
-                    onChange={(e) => setIssuedDate(e.target.value)}
-                    required
-                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                  />
-                </label>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700">
-                    Nama Orang Tua / Wali (Opsional)
-                  </span>
-                  <input
-                    value={parentName}
-                    onChange={(e) => setParentName(e.target.value)}
-                    placeholder="Contoh: Bpk. Ahmad / Ibu Siti"
-                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                  />
-                </label>
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700">
-                    Alamat Orang Tua / Wali (Opsional)
-                  </span>
-                  <input
-                    value={parentAddress}
-                    onChange={(e) => setParentAddress(e.target.value)}
-                    placeholder="Kp. Cemplang, Cibungbulang"
-                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                  />
-                </label>
-              </div>
-
-              {letterType === "panggilan_ortu" && (
-                <div className="grid gap-3 rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1 text-xs">
-                    <span className="font-semibold text-slate-700">
-                      Jadwal Pertemuan
-                    </span>
-                    <input
-                      type="datetime-local"
-                      value={appointmentLocal}
-                      onChange={(e) => setAppointmentLocal(e.target.value)}
-                      className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs">
-                    <span className="font-semibold text-slate-700">
-                      Lokasi Pertemuan
-                    </span>
-                    <input
-                      value={appointmentLocation}
-                      onChange={(e) => setAppointmentLocation(e.target.value)}
-                      className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
-                    />
-                  </label>
-                </div>
-              )}
-
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-semibold text-slate-700">
-                  Uraian Alasan &amp; Keperluan Surat
-                </span>
-                <textarea
-                  rows={3}
-                  required
-                  value={reasonSummary}
-                  onChange={(e) => setReasonSummary(e.target.value)}
-                  placeholder="Tuliskan inti permasalahan secara santun & formal untuk dicantumkan dalam surat..."
-                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <button
-                type="submit"
-                disabled={savingLetter || cases.length === 0 || !letterStudent}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
-              >
-                {savingLetter
-                  ? "Menerbitkan..."
-                  : "Terbitkan Surat & Buat Nomor Otomatis"}
-              </button>
-            </form>
-
-            {/* Daftar Kasus Berjalan */}
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900">
-                  Rekap Kasus Berjalan ({cases.length})
-                </h2>
-                <span className="text-[11px] font-medium text-slate-500">
-                  Klik eskalasi untuk naik tahap
-                </span>
-              </div>
-
-              {cases.length === 0 ? (
-                <EmptyState
-                  title="Belum ada kasus pembinaan"
-                  description="Gunakan formulir di atas untuk mencatat pembinaan awal peserta didik."
-                />
-              ) : (
-                <div className="space-y-2.5">
-                  {cases.map((c) => (
-                    <div
-                      key={c.id}
-                      className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/60 p-3.5 text-xs transition-colors hover:bg-white"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-slate-900">
-                            {c.studentName}{" "}
-                            <span className="font-normal text-slate-500">
-                              ({c.className})
-                            </span>
-                          </p>
-                          <p className="mt-0.5 text-slate-600">{c.caseCategory}</p>
-                        </div>
-                        <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                          {ESCALATION_LABELS[c.escalationLevel]}
-                        </span>
-                      </div>
-                      <p className="mt-2 leading-relaxed text-slate-700">
-                        {c.chronology}
-                      </p>
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        {c.followUpStatus !== "selesai" && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleEscalateCase(c.id)}
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-amber-400 hover:text-amber-800"
-                            >
-                              <TrendingUp className="h-3 w-3" />
-                              Naikkan Tahap Pembinaan
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleEscalateCase(c.id, "selesai")}
-                              className="inline-flex min-h-[34px] items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
-                            >
-                              Tandai Selesai
-                            </button>
-                          </>
-                        )}
-                        {c.followUpStatus === "selesai" && (
-                          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                            Pembinaan Selesai
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+              2. Pratinjau &amp; Cetak
+            </button>
           </div>
 
-          {/* Kolom Pratinjau & Cetak Surat Resmi */}
-          <div className="min-w-0 space-y-4 xl:col-span-7">
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-xs">
-              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                Arsip Surat Diterbitkan ({letters.length})
-              </p>
-              {letters.length === 0 ? (
-                <p className="mt-2 text-xs text-slate-500">
-                  Belum ada surat resmi diterbitkan. Gunakan formulir terbitkan surat untuk membuat draf siap cetak.
-                </p>
-              ) : (
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {letters.map((l) => (
-                    <button
-                      key={l.id}
-                      type="button"
-                      onClick={() => setSelectedLetterId(l.id)}
-                      className={`min-h-[40px] rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition-all ${
-                        selectedLetter?.id === l.id
-                          ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900 shadow-xs"
-                          : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
-                      }`}
+          <div className="grid gap-6 xl:grid-cols-12">
+            {/* Kolom Form Kasus, Surat & Rekap */}
+            <div
+              className={`min-w-0 space-y-4 xl:col-span-5 ${
+                mobilePane === "form" ? "block" : "hidden xl:block"
+              }`}
+            >
+              <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
+                {(
+                  [
+                    { key: "catat", label: "Catat Kasus" },
+                    { key: "surat", label: "Buat Surat" },
+                    { key: "arsip", label: `Kasus (${cases.length})` },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setFormTab(t.key)}
+                    className={`min-h-[44px] rounded-xl px-2 text-xs font-bold sm:text-sm ${
+                      formTab === t.key
+                        ? "bg-[var(--brand-primary)] text-white"
+                        : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {formTab === "catat" && (
+                <form
+                  onSubmit={handleCreateCase}
+                  className="min-w-0 w-full space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs"
+                >
+                  <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+                    <ShieldAlert className="h-4 w-4 text-amber-600" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      Catat Kasus Pembinaan Baru
+                    </h2>
+                  </div>
+
+                  <StudentPicker
+                    classes={classes}
+                    value={caseStudent?.id ?? ""}
+                    selectedStudent={caseStudent}
+                    onSelect={setCaseStudent}
+                    label="Peserta Didik Terkait"
+                  />
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-semibold text-slate-700">Tanggal Kejadian</span>
+                      <input
+                        type="date"
+                        value={incidentDate}
+                        onChange={(e) => setIncidentDate(e.target.value)}
+                        required
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-semibold text-slate-700">Tahap Pembinaan</span>
+                      <select
+                        value={escalationLevel}
+                        onChange={(e) =>
+                          setEscalationLevel(e.target.value as EscalationLevel)
+                        }
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                      >
+                        {Object.entries(ESCALATION_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-semibold text-slate-700">Kategori Masalah</span>
+                    <input
+                      value={caseCategory}
+                      onChange={(e) => setCaseCategory(e.target.value)}
+                      required
+                      placeholder="Contoh: Kehadiran & Kedisiplinan"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-semibold text-slate-700">
+                      Kronologi &amp; Rencana Pendampingan (Rahasia)
+                    </span>
+                    <textarea
+                      rows={4}
+                      required
+                      value={chronology}
+                      onChange={(e) => setChronology(e.target.value)}
+                      placeholder="Contoh: Siswa terlambat 3 kali dalam seminggu karena membantu keluarga..."
+                      className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={savingCase || !caseStudent}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {savingCase ? "Menyimpan..." : "Simpan Catatan Kasus"}
+                  </button>
+                </form>
+              )}
+
+              {formTab === "surat" && (
+                <form
+                  onSubmit={handleIssueLetter}
+                  className="min-w-0 w-full space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs"
+                >
+                  <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+                    <FileWarning className="h-4 w-4 text-rose-600" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      Terbitkan Surat Resmi BK (421.3/...)
+                    </h2>
+                  </div>
+
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-semibold text-slate-700">
+                      Dasar Kasus Pembinaan
+                    </span>
+                    <select
+                      value={caseRecordId}
+                      onChange={(e) => handleSelectCaseForLetter(e.target.value)}
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
                     >
-                      <span className="block font-bold">{l.letterNumber}</span>
-                      <span className="block text-[11px] font-normal text-slate-600">
-                        {l.studentName} • {LETTER_TYPE_LABELS[l.letterType]}
+                      {cases.length === 0 ? (
+                        <option value="">Belum ada kasus tercatat</option>
+                      ) : (
+                        cases.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.studentName} ({c.className}) — {c.caseCategory}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </label>
+
+                  <StudentPicker
+                    classes={classes}
+                    value={letterStudent?.id ?? ""}
+                    selectedStudent={letterStudent}
+                    onSelect={setLetterStudent}
+                    label="Peserta Didik Penerima Surat"
+                  />
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-semibold text-slate-700">Jenis Surat Resmi</span>
+                      <select
+                        value={letterType}
+                        onChange={(e) =>
+                          setLetterType(e.target.value as WarningLetterType)
+                        }
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                      >
+                        {Object.entries(LETTER_TYPE_LABELS).map(([k, label]) => (
+                          <option key={k} value={k}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-semibold text-slate-700">Tanggal Surat</span>
+                      <input
+                        type="date"
+                        value={issuedDate}
+                        onChange={(e) => setIssuedDate(e.target.value)}
+                        required
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-semibold text-slate-700">
+                        Nama Orang Tua / Wali
                       </span>
-                    </button>
-                  ))}
+                      <input
+                        value={parentName}
+                        onChange={(e) => setParentName(e.target.value)}
+                        placeholder="Contoh: Bpk. Ahmad"
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-semibold text-slate-700">
+                        Alamat Orang Tua / Wali
+                      </span>
+                      <input
+                        value={parentAddress}
+                        onChange={(e) => setParentAddress(e.target.value)}
+                        placeholder="Contoh: Kp. Cemplang, Cibungbulang"
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  {letterType === "panggilan_ortu" && (
+                    <div className="grid gap-3 rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1.5 text-sm">
+                        <span className="font-semibold text-slate-700">
+                          Jadwal Pertemuan
+                        </span>
+                        <input
+                          type="datetime-local"
+                          value={appointmentLocal}
+                          onChange={(e) => setAppointmentLocal(e.target.value)}
+                          className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1.5 text-sm">
+                        <span className="font-semibold text-slate-700">
+                          Lokasi Pertemuan
+                        </span>
+                        <input
+                          value={appointmentLocation}
+                          onChange={(e) => setAppointmentLocation(e.target.value)}
+                          className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-semibold text-slate-700">
+                      Uraian Alasan &amp; Keperluan Surat
+                    </span>
+                    <textarea
+                      rows={3}
+                      required
+                      value={reasonSummary}
+                      onChange={(e) => setReasonSummary(e.target.value)}
+                      placeholder="Contoh: Konsultasi pendampingan kehadiran belajar semester ini..."
+                      className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={savingLetter || cases.length === 0 || !letterStudent}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                  >
+                    {savingLetter ? "Menerbitkan..." : "Terbitkan Surat Resmi"}
+                  </button>
+                </form>
+              )}
+
+              {formTab === "arsip" && (
+                <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Rekap Kasus Berjalan ({cases.length})
+                    </h2>
+                    <span className="text-xs font-medium text-slate-500">
+                      Klik eskalasi untuk naik tahap
+                    </span>
+                  </div>
+
+                  {cases.length === 0 ? (
+                    <EmptyState
+                      title="Belum ada kasus pembinaan"
+                      description="Gunakan tab Catat Kasus untuk mencatat pembinaan awal peserta didik."
+                    />
+                  ) : (
+                    <div className="space-y-3">
+                      {cases.map((c) => (
+                        <div
+                          key={c.id}
+                          className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/60 p-4 text-sm transition-colors hover:bg-white"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-bold text-slate-900">
+                                {c.studentName}{" "}
+                                <span className="font-normal text-slate-500">
+                                  ({c.className})
+                                </span>
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-600">{c.caseCategory}</p>
+                            </div>
+                            <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
+                              {ESCALATION_LABELS[c.escalationLevel]}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-sm leading-relaxed text-slate-700">
+                            {c.chronology}
+                          </p>
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            {c.followUpStatus !== "selesai" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEscalateCase(c.id)}
+                                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-amber-400 hover:text-amber-800"
+                                >
+                                  <TrendingUp className="h-3.5 w-3.5" />
+                                  Naikkan Tahap
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEscalateCase(c.id, "selesai")}
+                                  className="inline-flex min-h-[40px] items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                                >
+                                  Tandai Selesai
+                                </button>
+                              </>
+                            )}
+                            {c.followUpStatus === "selesai" && (
+                              <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                                Pembinaan Selesai
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {selectedLetter && selectedTemplate && schoolMeta && (
-              <PaperPreview
-                title={selectedTemplate.title}
-                subtitle={selectedTemplate.subtitle}
-                letterMeta={selectedLetterMeta}
-                tembusan={selectedTemplate.tembusan}
-                signatureLayout={selectedTemplate.signatureLayout}
-                extraSigners={selectedTemplate.extraSigners}
-                kop={schoolMeta.kop}
-                signature={schoolMeta.signature}
-                initialPaperSize={schoolMeta.printSettings.paperSize}
-                onExportDocx={() => handleExportLetterDocx(selectedLetter)}
-              >
-                <div className="space-y-3 text-justify text-[12px] leading-relaxed">
-                  {selectedTemplate.paragraphs.map((p, idx) => (
-                    <div key={idx} className="space-y-1">
-                      {p.heading && (
-                        <p className="font-bold text-slate-900">{p.heading}</p>
-                      )}
-                      {p.body.split("\n").map((line, lIdx) => (
-                        <p key={lIdx}>{line}</p>
-                      ))}
-                    </div>
-                  ))}
+            {/* Kolom Pratinjau & Cetak Surat Resmi */}
+            <div
+              className={`min-w-0 space-y-4 xl:col-span-7 ${
+                mobilePane === "preview" ? "block" : "hidden xl:block"
+              }`}
+            >
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-xs">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Arsip Surat Diterbitkan ({letters.length})
+                </p>
+                {letters.length === 0 ? (
+                  <p className="mt-2 text-sm text-slate-500">
+                    Belum ada surat resmi diterbitkan. Gunakan tab Buat Surat untuk membuat draf siap cetak.
+                  </p>
+                ) : (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {letters.map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => setSelectedLetterId(l.id)}
+                        className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-all ${
+                          selectedLetter?.id === l.id
+                            ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900 shadow-xs"
+                            : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
+                        }`}
+                      >
+                        <span className="block font-bold">{l.letterNumber}</span>
+                        <span className="block text-xs font-normal text-slate-600">
+                          {l.studentName} • {LETTER_TYPE_LABELS[l.letterType]}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-                  <table className="mt-2 w-full border-collapse border border-black text-left text-[11.5px]">
-                    <thead>
-                      <tr className="bg-slate-100">
-                        {selectedTemplate.table.headers.map((h) => (
-                          <th key={h} className="border border-black px-2.5 py-1.5 font-bold">
-                            {h}
-                          </th>
+              {selectedLetter && selectedTemplate && schoolMeta && (
+                <PaperPreview
+                  title={selectedTemplate.title}
+                  subtitle={selectedTemplate.subtitle}
+                  letterMeta={selectedLetterMeta}
+                  tembusan={selectedTemplate.tembusan}
+                  signatureLayout={selectedTemplate.signatureLayout}
+                  extraSigners={selectedTemplate.extraSigners}
+                  kop={schoolMeta.kop}
+                  signature={schoolMeta.signature}
+                  initialPaperSize={schoolMeta.printSettings.paperSize}
+                  onExportDocx={() => handleExportLetterDocx(selectedLetter)}
+                >
+                  <div className="space-y-3 text-justify text-[12px] leading-relaxed">
+                    {selectedTemplate.paragraphs.map((p, idx) => (
+                      <div key={idx} className="space-y-1">
+                        {p.heading && (
+                          <p className="font-bold text-slate-900">{p.heading}</p>
+                        )}
+                        {p.body.split("\n").map((line, lIdx) => (
+                          <p key={lIdx}>{line}</p>
                         ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedTemplate.table.rows.map((row, rIdx) => (
-                        <tr key={rIdx}>
-                          <td className="w-[38%] border border-black px-2.5 py-1.5 font-semibold">
-                            {row[0]}
-                          </td>
-                          <td className="border border-black px-2.5 py-1.5">
-                            {row[1]}
-                          </td>
+                      </div>
+                    ))}
+
+                    <table className="mt-2 w-full border-collapse border border-black text-left text-[11.5px]">
+                      <thead>
+                        <tr className="bg-slate-100">
+                          {selectedTemplate.table.headers.map((h) => (
+                            <th key={h} className="border border-black px-2.5 py-1.5 font-bold">
+                              {h}
+                            </th>
+                          ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </PaperPreview>
-            )}
+                      </thead>
+                      <tbody>
+                        {selectedTemplate.table.rows.map((row, rIdx) => (
+                          <tr key={rIdx}>
+                            <td className="w-[38%] border border-black px-2.5 py-1.5 font-semibold">
+                              {row[0]}
+                            </td>
+                            <td className="border border-black px-2.5 py-1.5">
+                              {row[1]}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </PaperPreview>
+              )}
+            </div>
           </div>
         </div>
       )}

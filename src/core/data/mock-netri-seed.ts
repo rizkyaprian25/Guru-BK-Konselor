@@ -4,6 +4,7 @@ import type {
   NetriClass,
   NetriSchool,
   NetriStudent,
+  NetriTeacher,
 } from "@/contracts";
 
 // Data seed SMP realistis sebagai kontrak sementara sebelum view Netri dihubungkan ke tabel produksi
@@ -29,14 +30,46 @@ export const MOCK_NETRI_SCHOOL: NetriSchool = {
   activeSemester: "GANJIL",
 };
 
-export const MOCK_NETRI_CLASSES: readonly NetriClass[] = [
+export const MOCK_NETRI_TEACHERS: readonly NetriTeacher[] = [
+  {
+    id: "user-siti-maesaroh",
+    username: "siti.maesaroh",
+    fullName: "Siti Maesaroh, S.Pd",
+    nip: null,
+    role: "GURU",
+  },
+  {
+    id: "user-reza-kusnendar",
+    username: "reza.kusnendar",
+    fullName: "Reza Kusnendar, S.Pd",
+    nip: "199105202023211007",
+    role: "GURU",
+  },
+  {
+    id: "user-lilis-yuliati",
+    username: "lilis.yuliati",
+    fullName: "Lilis Yuliati, M.Pd",
+    nip: null,
+    role: "GURU",
+  },
+  {
+    id: "user-nika-musrifah",
+    username: "nika.musrifah",
+    fullName: "Nika Musrifah, S.Pd",
+    nip: null,
+    role: "GURU",
+  },
+];
+
+export const MOCK_NETRI_CLASSES: NetriClass[] = [
   {
     id: MOCK_CLASS_7A_ID,
     schoolId: MOCK_SCHOOL_ID,
     name: "VII-A",
     gradeLevel: "VII",
     academicYear: "2026/2027",
-    homeroomTeacherName: "Siti Rahmawati, S.Pd",
+    homeroomTeacherId: "user-siti-maesaroh",
+    homeroomTeacherName: "Siti Maesaroh, S.Pd",
     studentCount: 2,
   },
   {
@@ -45,7 +78,8 @@ export const MOCK_NETRI_CLASSES: readonly NetriClass[] = [
     name: "VIII-A",
     gradeLevel: "VIII",
     academicYear: "2026/2027",
-    homeroomTeacherName: "Budi Santoso, S.Pd",
+    homeroomTeacherId: "user-reza-kusnendar",
+    homeroomTeacherName: "Reza Kusnendar, S.Pd",
     studentCount: 2,
   },
   {
@@ -54,7 +88,8 @@ export const MOCK_NETRI_CLASSES: readonly NetriClass[] = [
     name: "IX-A",
     gradeLevel: "IX",
     academicYear: "2026/2027",
-    homeroomTeacherName: "Rina Marlina, M.Pd",
+    homeroomTeacherId: "user-lilis-yuliati",
+    homeroomTeacherName: "Lilis Yuliati, M.Pd",
     studentCount: 2,
   },
 ];

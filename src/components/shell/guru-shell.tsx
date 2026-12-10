@@ -145,7 +145,11 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
   async function handleLogout() {
     setLoggingOut(true);
     try {
-      await fetch("/api/v1/auth/logout", { method: "POST" });
+      await fetch("/api/v1/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "guru" }),
+      });
     } finally {
       setLoggingOut(false);
       router.replace("/guru/login");
@@ -170,10 +174,10 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
                 className="h-9 w-9 shrink-0 object-contain"
               />
               <div className="min-w-0">
-                <div className="truncate text-xs font-extrabold tracking-tight text-slate-900">
+                <div className="truncate text-sm font-extrabold tracking-tight text-slate-900">
                   Bimbingan &amp; Konseling
                 </div>
-                <div className="truncate text-[11px] font-medium text-slate-500">
+                <div className="truncate text-xs font-medium text-slate-500">
                   SMPN 3 Cibungbulang
                 </div>
               </div>
@@ -200,7 +204,7 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
           {GURU_NAV_GROUPS.map((group) => (
             <div key={group.groupLabel}>
               {!collapsed && (
-                <div className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="mb-1.5 px-2.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
                   {group.groupLabel}
                 </div>
               )}
@@ -213,7 +217,7 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
                       <Link
                         href={item.href}
                         title={collapsed ? item.label : undefined}
-                        className={`relative flex min-h-[38px] items-center gap-3 rounded-xl px-3 py-2 text-[13px] transition-colors ${
+                        className={`relative flex min-h-[40px] items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
                           active
                             ? "bg-[var(--brand-soft)] font-semibold text-[var(--brand-primary)]"
                             : "font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -243,11 +247,11 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
         {/* Footer Profil Aktif Bu Nika & Tombol Keluar */}
         <div className="space-y-2 border-t border-[var(--border-subtle)] bg-slate-50/70 p-3">
           {!collapsed && (
-            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-              <div className="truncate text-xs font-bold text-slate-900">
+            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+              <div className="truncate text-sm font-bold text-slate-900">
                 {userName}
               </div>
-              <div className="truncate text-[11px] text-slate-500">
+              <div className="truncate text-xs text-slate-500">
                 {userRoleLabel}
               </div>
             </div>
@@ -257,11 +261,11 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={handleLogout}
             disabled={loggingOut}
-            title={collapsed ? "Keluar Sesi Guru BK" : undefined}
-            className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+            title={collapsed ? "Keluar" : undefined}
+            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
           >
-            <LogOut className="h-3.5 w-3.5 shrink-0" />
-            {!collapsed && <span>{loggingOut ? "Keluar..." : "Keluar Sesi"}</span>}
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>{loggingOut ? "Keluar..." : "Keluar"}</span>}
           </button>
         </div>
       </aside>
@@ -270,7 +274,7 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Topbar Desktop (lg ke atas) */}
         <header className="sticky top-0 z-20 hidden h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-white/95 px-6 backdrop-blur lg:flex">
-          <div className="flex items-center gap-2.5 text-xs">
+          <div className="flex items-center gap-2.5 text-sm">
             <span className="font-semibold text-slate-400">Panel BK</span>
             <span className="text-slate-300">/</span>
             <span className="font-semibold text-slate-800">{currentTitle}</span>
@@ -280,34 +284,34 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => void copyStudentPortalLink()}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Copy className="h-3.5 w-3.5 text-slate-500" />
-              Salin Link Portal Siswa
+              Salin Tautan Siswa
             </button>
             <Link
               href="/akses-siswa"
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[var(--brand-soft)] px-3 text-xs font-semibold text-[var(--brand-primary)] hover:bg-blue-100"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[var(--brand-soft)] px-3 text-xs font-semibold text-[var(--brand-primary)] hover:bg-blue-100"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Buka Portal Siswa
+              Portal Siswa
             </Link>
           </div>
         </header>
 
         {/* Header Mobile (< lg) */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-white/95 px-4 backdrop-blur lg:hidden">
-          <Link href="/guru" className="flex items-center gap-2">
+        <header className="sticky top-0 z-20 flex h-15 items-center justify-between border-b border-[var(--border-subtle)] bg-white/95 px-4 backdrop-blur lg:hidden">
+          <Link href="/guru" className="flex items-center gap-2.5">
             <img
               src="/logos/logo-smpn3-cibungbulang.webp"
               alt="Logo SMPN 3 Cibungbulang"
               className="h-8 w-8 object-contain"
             />
             <div>
-              <div className="text-xs font-extrabold leading-tight text-slate-900">
-                BK SMPN 3 Cibungbulang
+              <div className="text-sm font-extrabold leading-tight text-slate-900">
+                BK SMPN 3
               </div>
-              <div className="text-[10px] font-medium text-slate-500">
+              <div className="text-xs font-medium text-slate-500">
                 {userName}
               </div>
             </div>
@@ -316,15 +320,15 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-1.5">
             <Link
               href="/akses-siswa"
-              className="inline-flex min-h-[36px] items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-700"
+              className="inline-flex min-h-[40px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
             >
               Portal Siswa
             </Link>
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Buka semua menu"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100"
+              aria-label="Buka menu navigasi"
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -349,7 +353,7 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
             <Link
               key={tab.href}
               href={tab.href}
-              className={`flex min-h-[48px] min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] ${
+              className={`flex min-h-[48px] min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-xs ${
                 active
                   ? "font-bold text-[var(--brand-primary)]"
                   : "font-medium text-slate-500"
@@ -363,7 +367,7 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
         <button
           type="button"
           onClick={() => setMobileDrawerOpen(true)}
-          className="flex min-h-[48px] min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-medium text-slate-500"
+          className="flex min-h-[48px] min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-xs font-medium text-slate-500"
         >
           <Menu className="h-5 w-5" />
           <span>Menu</span>
@@ -386,10 +390,10 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
                   className="h-8 w-8 object-contain"
                 />
                 <div>
-                  <div className="text-xs font-extrabold text-slate-900">
+                  <div className="text-sm font-extrabold text-slate-900">
                     Semua Modul BK
                   </div>
-                  <div className="text-[11px] text-slate-500">{userName}</div>
+                  <div className="text-xs text-slate-500">{userName}</div>
                 </div>
               </div>
               <button
@@ -405,7 +409,7 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
             <div className="flex-1 space-y-4 overflow-y-auto py-1">
               {GURU_NAV_GROUPS.map((group) => (
                 <div key={group.groupLabel}>
-                  <div className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="mb-1 px-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
                     {group.groupLabel}
                   </div>
                   <ul className="space-y-0.5">
@@ -439,10 +443,10 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={handleLogout}
                 disabled={loggingOut}
-                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700"
               >
                 <LogOut className="h-4 w-4" />
-                <span>{loggingOut ? "Keluar..." : "Keluar Sesi"}</span>
+                <span>{loggingOut ? "Keluar..." : "Keluar"}</span>
               </button>
             </div>
           </div>

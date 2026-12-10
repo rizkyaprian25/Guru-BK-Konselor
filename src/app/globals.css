@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Token Desain Editorial Akademik SMP Negeri 3 Cibungbulang (Strictly Light Mode) */
+/* Token Desain Editorial Akademik SMP Negeri 3 Cibungbulang (Tema Terang Bersih) */
 :root {
   color-scheme: light;
 
@@ -20,7 +20,7 @@
   --brand-primary: #1e40af;
   --brand-primary-hover: #1e3a8a;
   --brand-soft: #eff6ff;
-  --brand-ring: rgba(30, 64, 175, 0.16);
+  --brand-ring: rgba(30, 64, 175, 0.22);
 
   --urgency-critical: #dc2626;
   --urgency-high: #d97706;
@@ -32,11 +32,37 @@ body {
   background-color: var(--surface-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
 .font-doc-serif {
   font-family: "Times New Roman", var(--font-doc-serif), Times, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Kursor interaktif & cincin fokus jelas untuk aksesibilitas keyboard (WCAG 2.2 AA) */
+button:not(:disabled),
+a[href],
+select:not(:disabled),
+summary,
+[role="button"],
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled) {
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
 }
 
 /* Microinteraction halus untuk tombol, input, & kartu interaktif */
@@ -70,6 +96,17 @@ button:active:not(:disabled) {
 
 .animate-fade-slide {
   animation: fadeSlideIn 180ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Scrollbar terang rapi */

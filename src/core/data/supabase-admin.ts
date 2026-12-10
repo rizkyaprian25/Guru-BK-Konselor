@@ -1,5 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
-import type { GradeLevel, NetriAttendanceAlert, NetriClass, NetriSchool, NetriStudent } from "@/contracts";
+import type {
+  GradeLevel,
+  NetriAttendanceAlert,
+  NetriClass,
+  NetriSchool,
+  NetriStudent,
+  NetriTeacher,
+} from "@/contracts";
 
 // Helper terpusat koneksi Supabase Server-Side untuk schema `bk` dan lookup view `v_netri_*`
 // Tidak memakai `SELECT *` dan mematikan persistSession agar hemat memori serverless Vercel
@@ -99,7 +106,7 @@ export async function listNetriClassesFromSupabase(): Promise<NetriClass[]> {
   const { data, error } = await supabase
     .from("v_netri_classes")
     .select(
-      "id, school_id, name, grade_level, academic_year, homeroom_teacher_name, student_count"
+      "id, school_id, name, grade_level, academic_year, homeroom_teacher_id, homeroom_teacher_name, student_count"
     )
     .order("grade_level", { ascending: true })
     .order("name", { ascending: true });
@@ -112,8 +119,26 @@ export async function listNetriClassesFromSupabase(): Promise<NetriClass[]> {
     name: c.name,
     gradeLevel: (c.grade_level as GradeLevel) ?? "VII",
     academicYear: c.academic_year,
+    homeroomTeacherId: c.homeroom_teacher_id ?? null,
     homeroomTeacherName: c.homeroom_teacher_name,
     studentCount: c.student_count ?? 0,
+  }));
+}
+
+export async function listNetriTeachersFromSupabase(): Promise<NetriTeacher[]> {
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("v_netri_teachers")
+    .select("id, username, full_name, nip, role");
+
+  if (error) throw error;
+
+  return (data ?? []).map((t) => ({
+    id: t.id,
+    username: t.username,
+    fullName: t.full_name,
+    nip: t.nip ?? null,
+    role: t.role,
   }));
 }
 

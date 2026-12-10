@@ -320,7 +320,7 @@ export function PaperPreview({
 
           {confidentialStamp && (
             <div className="mb-3">
-              <span className="conf-stamp inline-block border border-rose-800 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-800">
+              <span className="conf-stamp inline-block border border-rose-800 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider text-rose-800">
                 {confidentialStamp}
               </span>
             </div>

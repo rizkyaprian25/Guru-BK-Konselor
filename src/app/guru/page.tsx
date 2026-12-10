@@ -135,23 +135,59 @@ export default function GuruDashboardPage() {
     return { domain: d, avg: Math.round(total / responses.length) };
   });
 
+  const gradeStats = (["VII", "VIII", "IX"] as const).map((grade) => {
+    const matched = overview.classes.filter((c) => {
+      const g = c.gradeLevel.toUpperCase();
+      if (grade === "VII") return g === "VII" || g === "7" || c.name.startsWith("7");
+      if (grade === "VIII") return g === "VIII" || g === "8" || c.name.startsWith("8");
+      return g === "IX" || g === "9" || c.name.startsWith("9");
+    });
+    const studentSum = matched.reduce((acc, c) => acc + c.studentCount, 0);
+    return { grade, classCount: matched.length, studentCount: studentSum };
+  });
+  const maxGradeStudents = Math.max(1, ...gradeStats.map((g) => g.studentCount));
+  const unassignedHomeroomCount = overview.classes.filter((c) => !c.homeroomTeacherName).length;
+
   return (
     <div className="space-y-6">
       <PageHeader
         title={`Selamat bertugas, ${counselorName}`}
         description={`${overview.school.name} • Tahun Ajaran ${overview.school.activeAcademicYear} (${overview.school.activeSemester})`}
         badge={`NPSN ${overview.school.npsn}`}
+        guide={{
+          title: "Alur Kerja Harian Guru BK",
+          steps: [
+            "Pantau ajuan konseling masuk dari Portal Siswa lalu klik Terima Jadwal untuk mengonfirmasi.",
+            "Cek Radar Deteksi Dini Absensi dan klik nama siswa untuk membuka Rapor & Layanan BK.",
+            "Lengkapi pemetaan Wali Kelas 7A–9G di menu Sekolah & Kop Surat agar tembusan surat panggilan otomatis terisi.",
+          ],
+        }}
         actions={
           <button
             type="button"
             onClick={() => void loadDashboard()}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-2xs hover:bg-slate-50"
           >
-            <RefreshCw className="h-3.5 w-3.5 text-slate-500" />
-            Segarkan Data Netri
+            <RefreshCw className="h-4 w-4 text-slate-500" />
+            Segarkan Data
           </button>
         }
       />
+
+      {unassignedHomeroomCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-950">
+          <span>
+            <strong>{unassignedHomeroomCount} kelas</strong> belum memiliki Wali Kelas terpasang pada daftar sekolah.
+          </span>
+          <Link
+            href="/guru/sekolah"
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-amber-300 bg-white px-3.5 text-sm font-semibold text-amber-900 hover:bg-amber-100/60"
+          >
+            Atur Wali Kelas
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+      )}
 
       {/* 4 Kartu KPI */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -236,13 +272,13 @@ export default function GuruDashboardPage() {
             <h2 className="text-base font-bold text-slate-900">
               Ajuan Konseling Masuk
             </h2>
-            <p className="text-xs text-slate-500">
-              Daftar permintaan konseling dari Portal Siswa (terenkripsi di server).
+            <p className="text-sm text-slate-500">
+              Daftar permintaan konseling dari Portal Siswa yang tersimpan rahasia oleh sekolah.
             </p>
           </div>
           <Link
             href="/guru/konseling"
-            className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
+            className="text-sm font-semibold text-[var(--brand-primary)] hover:underline"
           >
             Kelola Semua
           </Link>
@@ -299,10 +335,10 @@ export default function GuruDashboardPage() {
                           type="button"
                           disabled={updatingId === req.id}
                           onClick={() => void handleQuickStatus(req.id, "diterima")}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Terima
+                          Terima Jadwal
                         </button>
                       ) : (
                         <span className="text-xs text-slate-400">Tercatat</span>
@@ -338,21 +374,23 @@ export default function GuruDashboardPage() {
           ) : (
             <ul className="mt-4 space-y-2">
               {overview.attendanceAlerts.slice(0, 8).map((alert) => (
-                <li
-                  key={alert.studentId}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">
-                      {alert.fullName}
+                <li key={alert.studentId}>
+                  <Link
+                    href={`/guru/rapor-bk?studentId=${encodeURIComponent(alert.studentId)}`}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm transition-colors hover:border-blue-300 hover:bg-blue-50/40"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-900">
+                        {alert.fullName}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        Kelas {alert.className} • Terlambat {alert.lateCount}x
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-500">
-                      Kelas {alert.className} • Terlambat {alert.lateCount}x
-                    </div>
-                  </div>
-                  <span className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold tabular-nums text-rose-700">
-                    {alert.alfaCount}x Alfa
-                  </span>
+                    <span className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold tabular-nums text-rose-700">
+                      {alert.alfaCount}x Alfa
+                    </span>
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -362,23 +400,111 @@ export default function GuruDashboardPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-slate-900">
-              Rata-rata Kebutuhan 4 Bidang IMU-PD
+              Sebaran Kebutuhan &amp; Populasi Sekolah
             </h2>
             <Link
               href="/guru/profil-kelas"
-              className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
+              className="text-sm font-semibold text-[var(--brand-primary)] hover:underline"
             >
               Profil Per Kelas
             </Link>
           </div>
-          <div className="mt-5 space-y-4">
+
+          <div className="mt-4 grid gap-5 sm:grid-cols-2">
+            {/* Grafik SVG 1: Sebaran Siswa VII–IX */}
+            <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Siswa per Jenjang
+              </div>
+              <svg
+                viewBox="0 0 220 116"
+                role="img"
+                aria-label="Grafik sebaran siswa kelas VII, VIII, dan IX"
+                className="mt-2 h-28 w-full"
+              >
+                {gradeStats.map((g, idx) => {
+                  const barH = Math.max(10, Math.round((g.studentCount / maxGradeStudents) * 66));
+                  const x = 18 + idx * 68;
+                  const y = 84 - barH;
+                  return (
+                    <g key={g.grade}>
+                      <text
+                        x={x + 22}
+                        y={y - 5}
+                        textAnchor="middle"
+                        className="fill-slate-700 text-[11px] font-bold"
+                      >
+                        {g.studentCount}
+                      </text>
+                      <rect
+                        x={x}
+                        y={y}
+                        width={44}
+                        height={barH}
+                        rx={6}
+                        fill={idx === 0 ? "#1D4ED8" : idx === 1 ? "#2563EB" : "#0F766E"}
+                      />
+                      <text
+                        x={x + 22}
+                        y={104}
+                        textAnchor="middle"
+                        className="fill-slate-600 text-[11px] font-semibold"
+                      >
+                        Kls {g.grade} ({g.classCount})
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {/* Grafik SVG 2: Kebutuhan 4 Bidang IMU-PD */}
+            <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Grafik 4 Bidang IMU-PD
+              </div>
+              <svg
+                viewBox="0 0 220 116"
+                role="img"
+                aria-label="Grafik persentase kebutuhan bidang Pribadi, Sosial, Belajar, Karir"
+                className="mt-2 h-28 w-full"
+              >
+                {avgDomain.map((item, idx) => {
+                  const y = 8 + idx * 27;
+                  const barW = Math.max(4, Math.round((item.avg / 100) * 112));
+                  return (
+                    <g key={item.domain}>
+                      <text
+                        x={2}
+                        y={y + 13}
+                        className="fill-slate-700 text-[11px] font-semibold capitalize"
+                      >
+                        {item.domain}
+                      </text>
+                      <rect x={60} y={y + 3} width={112} height={12} rx={6} fill="#E2E8F0" />
+                      <rect x={60} y={y + 3} width={barW} height={12} rx={6} fill="#1D4ED8" />
+                      <text
+                        x={180}
+                        y={y + 13}
+                        className="fill-slate-800 text-[11px] font-bold"
+                      >
+                        {item.avg}%
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-3">
             {avgDomain.map((item) => (
               <div key={item.domain}>
-                <div className="mb-1.5 flex justify-between text-xs font-semibold capitalize text-slate-700">
+                <div className="mb-1 flex justify-between text-xs font-semibold capitalize text-slate-700">
                   <span>Bidang {item.domain}</span>
                   <span className="tabular-nums text-slate-900">{item.avg}%</span>
                 </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
                     className="h-full rounded-full bg-[var(--brand-primary)] transition-all"
                     style={{ width: `${item.avg}%` }}

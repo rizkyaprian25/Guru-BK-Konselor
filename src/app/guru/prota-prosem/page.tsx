@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, Plus, Save } from "lucide-react";
+import { CalendarDays, Plus, Save, Trash2 } from "lucide-react";
 import type { ProtaProsemEntry } from "@/contracts";
 import {
   buildDocumentMeta,
@@ -125,6 +125,11 @@ export default function ProtaProsemPage() {
     toast.info(`Baris baru ditambahkan untuk Semester ${activeSemester}.`);
   }
 
+  function handleDeleteRow(id: string) {
+    setEntries((prev) => prev.filter((item) => item.id !== id));
+    toast.info("Baris materi layanan dihapus dari draf matriks.");
+  }
+
   async function handleSave() {
     setSaving(true);
     try {
@@ -201,21 +206,29 @@ export default function ProtaProsemPage() {
         title="Program Tahunan & Semester (Prota / Prosem)"
         description="Atur penjadwalan layanan klasikal, kelompok, dan responsif per jenjang kelas serta distribusi bulan tiap semester secara terpadu."
         badge={`TA ${defaultAcademicYear}`}
+        guide={{
+          title: "Cara Mengelola Matriks Prota & Prosem",
+          steps: [
+            "Pilih tab Semester Ganjil atau Genap lalu centang bulan pelaksanaan pada setiap topik layanan.",
+            "Klik Tambah Materi untuk menyisipkan topik baru, atau ikon tempat sampah untuk menghapus baris yang tidak diperlukan.",
+            "Klik Simpan Matriks sebelum mengunduh dokumen resmi melalui Pratinjau di bagian bawah.",
+          ],
+        }}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleAddRow}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2 text-xs font-bold text-slate-800 shadow-xs transition-colors hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-4 py-2 text-sm font-bold text-slate-800 shadow-xs transition-colors hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
             >
               <Plus className="h-4 w-4" />
-              Tambah Materi Layanan
+              Tambah Materi
             </button>
             <button
               type="button"
               onClick={handleSave}
               disabled={saving}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
             >
               <Save className="h-4 w-4" />
               {saving ? "Menyimpan..." : "Simpan Matriks"}
@@ -231,37 +244,36 @@ export default function ProtaProsemPage() {
         <div className="space-y-6">
           {/* Switcher Semester */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-white p-3.5 shadow-xs">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <CalendarDays className="h-4 w-4 text-[var(--brand-primary)]" />
-              <span className="text-xs font-bold text-slate-700">Pilih Semester:</span>
+              <span className="text-sm font-bold text-slate-700">Pilih Semester:</span>
               <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-slate-50 p-1">
                 <button
                   type="button"
                   onClick={() => setActiveSemester("GANJIL")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  className={`min-h-[40px] rounded-lg px-3.5 py-1.5 text-sm font-bold transition-colors ${
                     activeSemester === "GANJIL"
                       ? "bg-[var(--brand-primary)] text-white"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  Semester Ganjil (Jul–Des)
+                  Ganjil (Jul–Des)
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveSemester("GENAP")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  className={`min-h-[40px] rounded-lg px-3.5 py-1.5 text-sm font-bold transition-colors ${
                     activeSemester === "GENAP"
                       ? "bg-[var(--brand-primary)] text-white"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  Semester Genap (Jan–Jun)
+                  Genap (Jan–Jun)
                 </button>
               </div>
             </div>
-            <p className="text-xs text-slate-500">
-              Menampilkan {visibleEntries.length} materi layanan pada Semester{" "}
-              {activeSemester}
+            <p className="text-sm text-slate-500">
+              {visibleEntries.length} materi layanan pada Semester {activeSemester}
             </p>
           </div>
 
@@ -269,14 +281,14 @@ export default function ProtaProsemPage() {
           {visibleEntries.length === 0 ? (
             <EmptyState
               title={`Belum ada materi di Semester ${activeSemester}`}
-              description="Klik tombol Tambah Materi Layanan untuk menyusun jadwal program semester ini."
-              actionLabel="Tambah Materi Layanan"
+              description="Klik tombol Tambah Materi untuk menyusun jadwal program semester ini."
+              actionLabel="Tambah Materi"
               onAction={handleAddRow}
             />
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-xs">
-              <table className="w-full min-w-[820px] border-collapse text-left text-xs">
-                <thead className="border-b border-[var(--border-subtle)] bg-slate-50 text-[11px] font-bold uppercase tracking-wide text-slate-600">
+              <table className="w-full min-w-[880px] border-collapse text-left text-sm">
+                <thead className="border-b border-[var(--border-subtle)] bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-600">
                   <tr>
                     <th className="px-3.5 py-3">Jenjang</th>
                     <th className="px-3.5 py-3">Aspek SKKPD</th>
@@ -287,6 +299,7 @@ export default function ProtaProsemPage() {
                         {m}
                       </th>
                     ))}
+                    <th className="px-3 py-3 text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -301,7 +314,7 @@ export default function ProtaProsemPage() {
                               gradeLevel: e.target.value as "VII" | "VIII" | "IX",
                             })
                           }
-                          className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-900"
+                          className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-bold text-slate-900"
                         >
                           <option value="VII">Kelas VII</option>
                           <option value="VIII">Kelas VIII</option>
@@ -315,7 +328,7 @@ export default function ProtaProsemPage() {
                           onChange={(e) =>
                             updateEntry(row.id, { developmentalAspect: e.target.value })
                           }
-                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+                          className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900"
                         />
                       </td>
                       <td className="px-3.5 py-2.5">
@@ -325,7 +338,7 @@ export default function ProtaProsemPage() {
                           onChange={(e) =>
                             updateEntry(row.id, { serviceTopic: e.target.value })
                           }
-                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-900"
+                          className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-900"
                         />
                       </td>
                       <td className="px-3.5 py-2.5">
@@ -335,7 +348,7 @@ export default function ProtaProsemPage() {
                           onChange={(e) =>
                             updateEntry(row.id, { serviceType: e.target.value })
                           }
-                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
+                          className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700"
                         />
                       </td>
                       {currentMonths.map((m) => (
@@ -345,10 +358,20 @@ export default function ProtaProsemPage() {
                             aria-label={`${row.serviceTopic} bulan ${m}`}
                             checked={Boolean(row.monthSchedule[m])}
                             onChange={() => toggleMonth(row.id, m)}
-                            className="h-4 w-4 cursor-pointer rounded accent-[var(--brand-primary)]"
+                            className="h-5 w-5 cursor-pointer rounded accent-[var(--brand-primary)]"
                           />
                         </td>
                       ))}
+                      <td className="px-3 py-2.5 text-center">
+                        <button
+                          type="button"
+                          aria-label={`Hapus baris ${row.serviceTopic}`}
+                          onClick={() => handleDeleteRow(row.id)}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

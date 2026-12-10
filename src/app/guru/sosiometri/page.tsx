@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, FileDown } from "lucide-react";
 import type { NetriClass } from "@/contracts";
 import type { ClassSociogramResult, SociogramNode } from "@/core/domain/sociometry-engine";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
@@ -101,13 +101,21 @@ export default function GuruSosiometriPage() {
     <div className="space-y-6">
       <PageHeader
         title="Sosiometri & Sosiogram Kelas SMP"
-        description="Pemetaan dinamika relasi pertemanan kelas, deteksi siswa terisolir, serta ekspor matriks sosiometri resmi."
+        description="Pemetaan dinamika relasi pertemanan kelas, deteksi siswa terisolir, kartu individu siswa, dan ekspor matriks resmi."
+        guide={{
+          title: "Cara Membaca Sosiogram & Kartu Individu",
+          steps: [
+            "Pilih kelas di pojok kanan atas untuk melihat peta lingkaran relasi pertemanan kelas.",
+            "Klik nomor siswa di grafik atau baris pada matriks untuk menampilkan Kartu Individu Sosiometri.",
+            "Klik Unduh Kartu Siswa (.docx) untuk mencetak rekap individu atau gunakan Pratinjau di bawah untuk laporan satu kelas.",
+          ],
+        }}
         actions={
           <select
             aria-label="Pilih Kelas Sosiometri"
             value={selectedClassId}
             onChange={(e) => void loadData(e.target.value)}
-            className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[var(--brand-primary)]"
+            className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-900 outline-none focus:border-[var(--brand-primary)]"
           >
             {classes.map((cls) => (
               <option key={cls.id} value={cls.id}>
@@ -119,7 +127,7 @@ export default function GuruSosiometriPage() {
       />
 
       {sociogram.isolateAlerts.length > 0 && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <div>
             <strong>Catatan Pendampingan Sosial ({activeClass?.name}):</strong>{" "}
@@ -137,7 +145,7 @@ export default function GuruSosiometriPage() {
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Kanvas Sosiogram SVG */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-6">
-          <div className="mb-2 flex items-center justify-between text-xs">
+          <div className="mb-2 flex items-center justify-between text-sm">
             <span className="font-bold text-slate-900">
               Sosiogram Kelas {activeClass?.name}
             </span>
@@ -145,7 +153,7 @@ export default function GuruSosiometriPage() {
               Responden: {sociogram.respondentCount}/{sociogram.totalStudents} siswa
             </span>
           </div>
-          <div className="mb-3 flex flex-wrap gap-3 text-[11px] text-slate-600">
+          <div className="mb-3 flex flex-wrap gap-3 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-full bg-emerald-600" /> Timbal Balik
             </span>
@@ -245,16 +253,62 @@ export default function GuruSosiometriPage() {
           </svg>
 
           {focusedNode && (
-            <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-slate-800">
-              <div className="font-bold text-slate-900">
-                #{focusedNode.indexNo} {focusedNode.fullName}
+            <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-slate-800">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wide text-[var(--brand-primary)]">
+                    Kartu Individu Sosiometri
+                  </div>
+                  <div className="mt-0.5 text-base font-bold text-slate-900">
+                    #{focusedNode.indexNo} {focusedNode.fullName}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await exportDocumentToDocx({
+                      filename: `Kartu_Sosiometri_${focusedNode.fullName.replace(/\s+/g, "_")}`,
+                      paperSize: docMeta.printSettings.paperSize,
+                      kop: {
+                        agencyLine1: docMeta.kop.agencyLine1,
+                        agencyLine2: docMeta.kop.agencyLine2,
+                        schoolName: docMeta.kop.schoolName,
+                        schoolAddress: docMeta.kop.addressLine,
+                        schoolContact: docMeta.kop.contactLine,
+                        agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+                        schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
+                      },
+                      documentTitle: "KARTU INDIVIDU SOSIOMETRI PESERTA DIDIK",
+                      documentSubtitle: `KELAS ${activeClass?.name ?? ""} — TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
+                      paragraphs: [
+                        {
+                          heading: "Identitas & Status Sosial",
+                          body: `Nama: ${focusedNode.fullName} | Nomor Urut: #${focusedNode.indexNo} | Status Kategori: ${focusedNode.statusCategory}.`,
+                        },
+                        {
+                          heading: "Analisis Pilihan Teman",
+                          body: `Dipilih oleh teman: ${focusedNode.chosenCount} kali | Ditolak/dihindari: ${focusedNode.rejectedCount} kali | Teman yang dipilih: ${focusedNode.chosenPeerNames.join(", ") || "Belum memilih"}.`,
+                        },
+                      ],
+                      signature: {
+                        ...docMeta.signature,
+                        cityAndDate: `${schoolBundle.netriSchool.districtCity}, ${new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`,
+                      },
+                    });
+                    toast.success("Kartu Individu Sosiometri (.docx) berhasil diunduh.");
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+                >
+                  <FileDown className="h-4 w-4" />
+                  Unduh Kartu (.docx)
+                </button>
               </div>
-              <div className="mt-1">
+              <div className="mt-2">
                 Dipilih: <strong>{focusedNode.chosenCount}x</strong> • Ditolak:{" "}
                 <strong>{focusedNode.rejectedCount}x</strong> • Status:{" "}
                 <strong>{focusedNode.statusCategory}</strong>
               </div>
-              <div className="mt-0.5 text-slate-600">
+              <div className="mt-1 text-slate-600">
                 Memilih teman: {focusedNode.chosenPeerNames.join(", ") || "Belum memilih"}
               </div>
             </div>
@@ -263,18 +317,18 @@ export default function GuruSosiometriPage() {
 
         {/* Tabel Status Sosial */}
         <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-6">
-          <h2 className="mb-3 text-sm font-bold text-slate-900">
+          <h2 className="mb-3 text-base font-bold text-slate-900">
             Matriks Status Sosial ({positionedNodes.length} Siswa)
           </h2>
           <div className="max-h-[540px] overflow-y-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-sm">
               <thead className="sticky top-0 bg-white">
-                <tr className="border-b border-slate-200 uppercase text-slate-500">
-                  <th className="py-2 pr-2">No</th>
-                  <th className="py-2 pr-2">Nama Siswa</th>
-                  <th className="py-2 pr-2 text-center">Dipilih</th>
-                  <th className="py-2 pr-2 text-center">Ditolak</th>
-                  <th className="py-2">Kategori Sosial</th>
+                <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                  <th className="py-2.5 pr-2">No</th>
+                  <th className="py-2.5 pr-2">Nama Siswa</th>
+                  <th className="py-2.5 pr-2 text-center">Dipilih</th>
+                  <th className="py-2.5 pr-2 text-center">Ditolak</th>
+                  <th className="py-2.5">Kategori Sosial</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -286,7 +340,7 @@ export default function GuruSosiometriPage() {
                       focusedStudentId === n.studentId ? "bg-blue-50/60" : ""
                     }`}
                   >
-                    <td className="py-2.5 pr-2 font-mono text-slate-500">{n.indexNo}</td>
+                    <td className="py-2.5 pr-2 font-mono text-xs text-slate-500">{n.indexNo}</td>
                     <td className="py-2.5 pr-2 font-semibold text-slate-900">{n.fullName}</td>
                     <td className="py-2.5 pr-2 text-center font-bold tabular-nums text-slate-800">
                       {n.chosenCount}
@@ -296,7 +350,7 @@ export default function GuruSosiometriPage() {
                     </td>
                     <td className="py-2.5">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${getStatusBadgeClass(
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${getStatusBadgeClass(
                           n.statusCategory
                         )}`}
                       >

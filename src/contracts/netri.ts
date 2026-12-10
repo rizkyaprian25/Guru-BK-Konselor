@@ -34,11 +34,23 @@ export const NetriClassSchema = z.object({
   name: z.string().min(1),
   gradeLevel: GradeLevelSchema,
   academicYear: z.string().min(4),
+  homeroomTeacherId: z.string().nullable().optional(),
   homeroomTeacherName: z.string().nullable(),
   studentCount: z.number().int().min(0).default(0),
 });
 
 export type NetriClass = z.infer<typeof NetriClassSchema>;
+
+// Kontrak daftar guru & pimpinan aktif dari Netri SMS (untuk penugasan Wali Kelas akurat)
+export const NetriTeacherSchema = z.object({
+  id: NetriIdSchema,
+  username: z.string(),
+  fullName: z.string(),
+  nip: z.string().nullable(),
+  role: z.string(),
+});
+
+export type NetriTeacher = z.infer<typeof NetriTeacherSchema>;
 
 // Kontrak data master siswa dari Netri SMS (tanpa duplikasi ke tabel BK)
 export const NetriStudentSchema = z.object({

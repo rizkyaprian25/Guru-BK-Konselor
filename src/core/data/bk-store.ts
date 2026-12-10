@@ -25,6 +25,7 @@ import {
   MOCK_NETRI_CLASSES,
   MOCK_NETRI_SCHOOL,
   MOCK_NETRI_STUDENTS,
+  MOCK_NETRI_TEACHERS,
   MOCK_SCHOOL_ID,
 } from "./mock-netri-seed";
 import {
@@ -34,6 +35,7 @@ import {
   getStudentsMapByIdsFromSupabase,
   isSupabaseMode,
   listNetriClassesFromSupabase,
+  listNetriTeachersFromSupabase,
 } from "./supabase-admin";
 import { calculateImuPdProfile } from "@/core/domain/imupd-scoring";
 import { generateLetterNumber, getNextEscalationLevel } from "@/core/domain/escalation-sp";
@@ -2125,4 +2127,53 @@ export async function savePushSubscription(
 
   if (error) throw error;
   return { saved: true, mode: "supabase" as const };
+}
+
+export async function listHomeroomSettings() {
+  if (!isSupabaseMode()) {
+    return {
+      classes: [...MOCK_NETRI_CLASSES],
+      teachers: [...MOCK_NETRI_TEACHERS],
+    };
+  }
+
+  const [classes, teachers] = await Promise.all([
+    listNetriClassesFromSupabase(),
+    listNetriTeachersFromSupabase(),
+  ]);
+  return { classes, teachers };
+}
+
+export async function saveHomeroomAssignments(
+  assignments: Array<{ classId: string; teacherUserId: string | null }>
+) {
+  if (!isSupabaseMode()) {
+    for (const item of assignments) {
+      const cls = MOCK_NETRI_CLASSES.find((c) => c.id === item.classId);
+      if (!cls) continue;
+      const teacher = item.teacherUserId
+        ? MOCK_NETRI_TEACHERS.find((t) => t.id === item.teacherUserId) ?? null
+        : null;
+      cls.homeroomTeacherId = teacher?.id ?? null;
+      cls.homeroomTeacherName = teacher?.fullName ?? null;
+    }
+    return listHomeroomSettings();
+  }
+
+  const supabase = getBkSupabaseClient();
+  const now = new Date().toISOString();
+  const rows = assignments.map((item) => ({
+    netri_class_id: item.classId,
+    teacher_user_id: item.teacherUserId?.trim() || null,
+    updated_at: now,
+  }));
+
+  if (rows.length > 0) {
+    const { error } = await supabase
+      .from("class_homeroom_assignments")
+      .upsert(rows, { onConflict: "netri_class_id" });
+    if (error) throw error;
+  }
+
+  return listHomeroomSettings();
 }

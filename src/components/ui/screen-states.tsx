@@ -41,15 +41,15 @@ export function EmptyState({
       <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500">
         <Inbox className="h-5 w-5" />
       </div>
-      <h3 className="mt-3 text-sm font-bold text-slate-900">{title}</h3>
-      <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+      <h3 className="mt-3 text-base font-bold text-slate-900">{title}</h3>
+      <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-slate-600">
         {description}
       </p>
       {actionLabel && onAction && (
         <button
           type="button"
           onClick={onAction}
-          className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)]"
+          className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)]"
         >
           {actionLabel}
         </button>
@@ -68,15 +68,15 @@ export function ErrorState({
   return (
     <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-6 text-center">
       <AlertCircle className="mx-auto h-8 w-8 text-rose-600" />
-      <h3 className="mt-2 text-sm font-bold text-rose-900">
+      <h3 className="mt-2 text-base font-bold text-rose-900">
         Kendala Memuat Data
       </h3>
-      <p className="mt-1 text-xs text-rose-700">{message}</p>
+      <p className="mt-1 text-sm text-rose-700">{message}</p>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
+          className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-rose-700"
         >
           <RefreshCw className="h-3.5 w-3.5" />
           Muat Ulang

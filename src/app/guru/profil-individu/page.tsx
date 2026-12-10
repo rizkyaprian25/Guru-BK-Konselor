@@ -1,12 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Eye, X } from "lucide-react";
+import { Eye, FileBadge2, Search, X } from "lucide-react";
 import type { ImuPdAnalysisResult, ImuPdItem } from "@/contracts";
+import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface IndividualProfileRow {
   id: string;
@@ -35,12 +38,15 @@ function getUrgencyBadgeClass(level: string): string {
 
 // Halaman Profil Individu Hasil IMU-PD + Pratinjau Cetak Rahasia (A4/F4)
 export default function GuruProfilIndividuPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [responses, setResponses] = useState<IndividualProfileRow[]>([]);
   const [items, setItems] = useState<ImuPdItem[]>([]);
   const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
   const [selectedRow, setSelectedRow] = useState<IndividualProfileRow | null>(null);
+  const [classFilter, setClassFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const loadProfiles = useCallback(async () => {
     setLoading(true);
@@ -68,6 +74,15 @@ export default function GuruProfilIndividuPage() {
     void loadProfiles();
   }, [loadProfiles]);
 
+  useEffect(() => {
+    if (!selectedRow) return;
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key === "Escape") setSelectedRow(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedRow]);
+
   if (loading) return <LoadingSkeleton rows={3} />;
   if (error || !schoolBundle) {
     return (
@@ -79,22 +94,78 @@ export default function GuruProfilIndividuPage() {
   }
 
   const docMeta = buildDocumentMeta(schoolBundle);
+  const availableClasses = Array.from(new Set(responses.map((r) => r.className))).sort();
+  const filteredResponses = responses.filter((r) => {
+    if (classFilter && r.className !== classFilter) return false;
+    if (
+      searchQuery.trim() &&
+      !r.studentName.toLowerCase().includes(searchQuery.trim().toLowerCase())
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Profil Individu Siswa (IMU-PD)"
-        description="Skoring otomatis 4 bidang (Pribadi, Sosial, Belajar, Karir) serta skala prioritas layanan rahasia BK."
+        description="Analisis otomatis kebutuhan siswa pada 4 bidang layanan beserta prioritas tindak lanjut konseling."
+        badge={`${responses.length} Profil`}
+        guide={{
+          title: "Cara Membaca Profil Individu",
+          steps: [
+            "Filter berdasarkan kelas atau cari nama siswa untuk menemukan responden IMU-PD.",
+            "Perhatikan label prioritas (Sangat Segera / Segera) untuk penjadwalan konseling individu.",
+            "Klik Pratinjau & Cetak untuk mengunduh PDF atau Word resmi ber-kop sekolah.",
+          ],
+        }}
       />
 
-      {responses.length === 0 ? (
+      {responses.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+          <select
+            aria-label="Filter Kelas Profil Individu"
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            className="min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm font-medium text-slate-900"
+          >
+            <option value="">Semua Kelas ({availableClasses.length})</option>
+            {availableClasses.map((cls) => (
+              <option key={cls} value={cls}>
+                Kelas {cls}
+              </option>
+            ))}
+          </select>
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Contoh: Aulia Pratama"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900"
+            />
+          </div>
+        </div>
+      )}
+
+      {filteredResponses.length === 0 ? (
         <EmptyState
-          title="Belum ada siswa yang mengisi IMU-PD"
-          description="Bagikan tautan Portal Siswa (/akses-siswa) agar peserta didik kelas VII–IX dapat masuk memakai Kelas dan NIS."
+          title={
+            responses.length === 0
+              ? "Belum ada siswa yang mengisi IMU-PD"
+              : "Tidak ada profil yang sesuai filter"
+          }
+          description={
+            responses.length === 0
+              ? "Bagikan tautan Portal Siswa agar peserta didik kelas VII–IX dapat masuk memakai Kelas dan NIS."
+              : "Ubah pilihan kelas atau kata kunci nama siswa."
+          }
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {responses.map((row) => (
+          {filteredResponses.map((row) => (
             <article
               key={row.id}
               className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5"
@@ -102,7 +173,7 @@ export default function GuruProfilIndividuPage() {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold">{row.studentName}</h2>
-                  <p className="text-xs text-[var(--text-secondary)]">
+                  <p className="text-sm text-[var(--text-secondary)]">
                     Kelas {row.className} • Skor Masalah Total: {row.analysis.overallPercentage}%
                   </p>
                 </div>
@@ -115,30 +186,49 @@ export default function GuruProfilIndividuPage() {
                 </span>
               </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+              <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 {row.analysis.domainScores.map((ds) => (
                   <div
                     key={ds.domain}
-                    className="rounded-xl bg-[var(--surface-canvas)] px-3 py-2"
+                    className="rounded-xl bg-[var(--surface-canvas)] px-3.5 py-2.5"
                   >
-                    <div className="capitalize text-[var(--text-secondary)]">{ds.domain}</div>
-                    <div className="font-bold tabular-nums">{ds.percentage}%</div>
+                    <div className="flex items-center justify-between">
+                      <span className="capitalize text-xs font-medium text-[var(--text-secondary)]">
+                        {ds.domain}
+                      </span>
+                      <span className="font-bold tabular-nums">{ds.percentage}%</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-[var(--brand-primary)]"
+                        style={{ width: `${ds.percentage}%` }}
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
 
-              <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-                <span className="text-xs font-semibold text-[var(--brand-primary)]">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                <span className="text-sm font-semibold text-[var(--brand-primary)]">
                   Rekomendasi: {row.analysis.recommendedService}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRow(row)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  Preview &amp; Cetak PDF
-                </button>
+                <div className="flex items-center gap-2">
+                  <Link
+                    href={`/guru/rapor-bk?studentId=${encodeURIComponent(row.studentId)}`}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <FileBadge2 className="h-4 w-4" />
+                    Rapor BK
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRow(row)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3.5 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+                  >
+                    <Eye className="h-4 w-4" />
+                    Pratinjau &amp; Cetak
+                  </button>
+                </div>
               </div>
             </article>
           ))}
@@ -147,16 +237,22 @@ export default function GuruProfilIndividuPage() {
 
       {/* Modal Pratinjau PDF Profil Individu Rahasia */}
       {selectedRow && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-profil-individu-title"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4"
+        >
           <div className="my-6 w-full max-w-4xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 sm:p-6">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-bold">
-                Preview Profil Individu — {selectedRow.studentName}
+              <h2 id="modal-profil-individu-title" className="text-lg font-bold">
+                Pratinjau Profil Individu — {selectedRow.studentName}
               </h2>
               <button
                 type="button"
+                aria-label="Tutup pratinjau"
                 onClick={() => setSelectedRow(null)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)]"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -168,6 +264,48 @@ export default function GuruProfilIndividuPage() {
               kop={docMeta.kop}
               signature={docMeta.signature}
               initialPaperSize={docMeta.printSettings.paperSize}
+              onExportDocx={async (paperSize, cityAndDate) => {
+                await exportDocumentToDocx({
+                  filename: `Profil_Individu_${selectedRow.studentName.replace(/\s+/g, "_")}`,
+                  paperSize,
+                  kop: {
+                    agencyLine1: docMeta.kop.agencyLine1,
+                    agencyLine2: docMeta.kop.agencyLine2,
+                    schoolName: docMeta.kop.schoolName,
+                    schoolAddress: docMeta.kop.addressLine,
+                    schoolContact: docMeta.kop.contactLine,
+                    agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+                    schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
+                  },
+                  documentTitle: "PROFIL INDIVIDU PESERTA DIDIK (HASIL IMU-PD)",
+                  documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
+                  paragraphs: [
+                    {
+                      heading: "Identitas & Prioritas Layanan",
+                      body: `Nama: ${selectedRow.studentName} | Kelas: ${selectedRow.className} | Rekomendasi: ${selectedRow.analysis.recommendedService} (${selectedRow.analysis.urgencyLabel}).`,
+                    },
+                    {
+                      heading: "Catatan Tambahan / Curhatan Rahasia",
+                      body:
+                        selectedRow.freeTextConcern ||
+                        "Tidak ada catatan tambahan dari peserta didik.",
+                    },
+                  ],
+                  table: {
+                    headers: ["Bidang Layanan", "Nomor Item Masalah", "Persentase"],
+                    rows: selectedRow.analysis.domainScores.map((ds) => [
+                      ds.domain.toUpperCase(),
+                      ds.flaggedItemNumbers.join(", ") || "-",
+                      `${ds.percentage}%`,
+                    ]),
+                  },
+                  signature: {
+                    ...docMeta.signature,
+                    cityAndDate,
+                  },
+                });
+                toast.success("Profil Individu (.docx) berhasil diunduh.");
+              }}
             >
               <p>
                 <strong>Nama Peserta Didik:</strong> {selectedRow.studentName} |{" "}
@@ -176,7 +314,31 @@ export default function GuruProfilIndividuPage() {
                 {selectedRow.analysis.urgencyLabel})
               </p>
 
-              <h3>1. Hasil Analisis Per Bidang</h3>
+              <h3>1. Grafik &amp; Hasil Analisis Per Bidang</h3>
+              <svg
+                viewBox="0 0 460 110"
+                role="img"
+                aria-label="Grafik persentase kebutuhan individu per bidang"
+                style={{ width: "100%", maxWidth: "460px", height: "auto", marginBottom: "8px" }}
+              >
+                {selectedRow.analysis.domainScores.map((ds, idx) => {
+                  const y = 8 + idx * 25;
+                  const barW = Math.max(4, Math.round((ds.percentage / 100) * 260));
+                  return (
+                    <g key={ds.domain}>
+                      <text x={4} y={y + 13} fontSize="11" fontWeight="700" fill="#1e293b">
+                        {ds.domain.toUpperCase()}
+                      </text>
+                      <rect x={85} y={y + 3} width={260} height={11} rx={5} fill="#e2e8f0" />
+                      <rect x={85} y={y + 3} width={barW} height={11} rx={5} fill="#1d4ed8" />
+                      <text x={356} y={y + 13} fontSize="11" fontWeight="700" fill="#0f172a">
+                        {ds.percentage}%
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+
               <table>
                 <thead>
                   <tr>
@@ -221,7 +383,7 @@ export default function GuruProfilIndividuPage() {
               <h3>3. Curhatan / Masalah Lain (Rahasia)</h3>
               <p>{selectedRow.freeTextConcern || "Tidak ada catatan tambahan dari siswa."}</p>
 
-              <p style={{ fontStyle: "italic", fontSize: "10px" }}>
+              <p style={{ fontStyle: "italic", fontSize: "10pt" }}>
                 Keterangan: Dokumen ini bersifat rahasia dan hanya digunakan untuk layanan Bimbingan
                 dan Konseling.
               </p>

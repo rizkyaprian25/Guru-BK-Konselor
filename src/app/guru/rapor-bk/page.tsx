@@ -234,8 +234,16 @@ function RaporBkContent() {
 
       <PageHeader
         title="Rapor BK & Buku Pribadi Siswa"
-        description="Cetak Rapor Perkembangan BK ramah orang tua maupun Buku Pribadi Rahasia untuk arsip internal konselor dari 884 peserta didik Netri SMS."
-        badge="884 Siswa • 2 Mode Cetak"
+        description="Cetak Rapor Perkembangan BK ramah orang tua maupun Buku Pribadi Rahasia untuk arsip internal konselor dari seluruh peserta didik sekolah."
+        badge="2 Mode Cetak"
+        guide={{
+          title: "Perbedaan Rapor BK & Buku Pribadi",
+          steps: [
+            "Pilih nama siswa di kolom pencarian atau klik langsung dari halaman Daftar Siswa atau Dasbor.",
+            "Pilih Rapor Orang Tua untuk laporan komunikatif yang ditandatangani orang tua dan kepala sekolah.",
+            "Pilih Buku Pribadi (Rahasia) untuk arsip internal Guru BK lengkap dengan riwayat konseling dan kasus.",
+          ],
+        }}
       />
 
       {loading && <LoadingSkeleton rows={4} />}
@@ -251,19 +259,19 @@ function RaporBkContent() {
                 value={selectedStudent?.id ?? ""}
                 selectedStudent={selectedStudent}
                 onSelect={handleSelectStudent}
-                label="Cari & Pilih Peserta Didik (Seluruh Kelas 7A–9G)"
+                label="Cari & Pilih Peserta Didik (Kelas 7A–9G)"
               />
             </div>
 
             <div className="flex flex-col justify-between gap-2 lg:col-span-5">
-              <span className="text-xs font-semibold text-slate-700">
+              <span className="text-sm font-semibold text-slate-700">
                 Mode Dokumen Cetak
               </span>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setMode("rapor_ortu")}
-                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-bold transition-all ${
                     mode === "rapor_ortu"
                       ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900 shadow-xs"
                       : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
@@ -275,17 +283,17 @@ function RaporBkContent() {
                 <button
                   type="button"
                   onClick={() => setMode("buku_pribadi")}
-                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-bold transition-all ${
                     mode === "buku_pribadi"
                       ? "border-rose-500 bg-rose-50 text-rose-900 shadow-xs"
                       : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
                   }`}
                 >
                   <Lock className="h-4 w-4" />
-                  Buku Pribadi (Rahasia)
+                  Buku Pribadi
                 </button>
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-xs text-slate-500">
                 {mode === "rapor_ortu"
                   ? "Menyertakan kolom tanda tangan Orang Tua / Wali & bahasa suportif."
                   : "Menyertakan cap RAHASIA internal, skor IMU-PD, riwayat konseling & kasus."}
