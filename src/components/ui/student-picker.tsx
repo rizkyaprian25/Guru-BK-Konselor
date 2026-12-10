@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Check, Search, Users } from "lucide-react";
 import type { NetriClass, NetriStudent } from "@/contracts";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 
 // Pemilih siswa pintar untuk 884+ siswa Netri SMS: filter 22 kelas + pencarian real-time ke server
 export function StudentPicker({
@@ -35,9 +36,12 @@ export function StudentPicker({
         if (classFilter) params.set("classId", classFilter);
         if (search.trim()) params.set("search", search.trim());
 
-        const res = await fetch(`/api/v1/netri/students?${params.toString()}`);
-        const json = await res.json();
-        if (!cancelled && json.success) {
+        const url = `/api/v1/netri/students?${params.toString()}`;
+        const json = await cachedFetchJson<{
+          success: boolean;
+          data?: { items: NetriStudent[] };
+        }>(url, 30_000);
+        if (!cancelled && json.success && json.data) {
           setStudents(json.data.items);
         }
       } catch {
@@ -77,14 +81,14 @@ export function StudentPicker({
         )}
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-2">
+      <div className="grid gap-2.5 md:grid-cols-12">
         <select
           aria-label="Filter kelas"
           value={classFilter}
           onChange={(e) => setClassFilter(e.target.value)}
-          className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-medium text-slate-800 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
+          className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-medium text-slate-800 outline-none focus:border-[var(--brand-primary)] focus:bg-white md:col-span-5"
         >
-          <option value="">Semua Kelas ({classes.length} Rombel)</option>
+          <option value="">Semua Kelas ({classes.length})</option>
           {classes.map((c) => (
             <option key={c.id} value={c.id}>
               Kelas {c.name} ({c.studentCount} siswa)
@@ -92,11 +96,11 @@ export function StudentPicker({
           ))}
         </select>
 
-        <div className="relative">
+        <div className="relative md:col-span-7">
           <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
-            placeholder="Ahmad / 262707001"
+            placeholder="Cari nama atau NIS"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
@@ -111,7 +115,7 @@ export function StudentPicker({
           const picked = students.find((s) => s.id === e.target.value);
           if (picked) onSelect(picked);
         }}
-        className="min-h-[44px] w-full min-w-0 truncate rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus:border-[var(--brand-primary)]"
+        className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus:border-[var(--brand-primary)]"
       >
         {active && !students.some((s) => s.id === active.id) && (
           <option value={active.id}>{formatStudentOptionLabel(active)}</option>

@@ -11,6 +11,7 @@ import {
   LockKeyhole,
   ShieldCheck,
 } from "lucide-react";
+import { invalidateClientCache } from "@/core/offline/client-cache";
 
 // Halaman Autentikasi Guru BK SMP Negeri 3 Cibungbulang (Split Editorial Terang)
 export default function GuruLoginPage() {
@@ -70,6 +71,7 @@ export default function GuruLoginPage() {
         return;
       }
 
+      invalidateClientCache();
       router.replace(getSafeNextPath());
       router.refresh();
     } catch {

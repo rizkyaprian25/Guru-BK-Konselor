@@ -11,6 +11,7 @@ import {
   Search,
 } from "lucide-react";
 import type { NetriAttendanceAlert, NetriClass, NetriStudent } from "@/contracts";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
 import { useToast } from "@/components/ui/toast-provider";
@@ -45,13 +46,18 @@ export default function GuruSiswaPage() {
 
   // Muat ringkasan kelas, radar absensi, dan responden IMU-PD sekali di awal
   useEffect(() => {
-    Promise.all([fetch("/api/v1/netri/overview"), fetch("/api/v1/assessments/imupd")])
-      .then(async ([ovRes, imuRes]) => {
-        const [ovJson, imuJson] = await Promise.all([ovRes.json(), imuRes.json()]);
+    Promise.all([
+      cachedFetchJson<{
+        success: boolean;
+        data: { classes: NetriClass[]; attendanceAlerts: NetriAttendanceAlert[] };
+      }>("/api/v1/netri/overview"),
+      fetch("/api/v1/assessments/imupd").then((res) => res.json()),
+    ])
+      .then(([ovJson, imuJson]) => {
         if (ovJson.success) {
           setClasses(ovJson.data.classes);
           const map = new Map<string, NetriAttendanceAlert>();
-          for (const a of ovJson.data.attendanceAlerts as NetriAttendanceAlert[]) {
+          for (const a of ovJson.data.attendanceAlerts) {
             map.set(a.studentId, a);
           }
           setAlertsMap(map);
@@ -176,7 +182,7 @@ export default function GuruSiswaPage() {
           <option value="unfilled">Belum Mengisi IMU-PD</option>
         </select>
 
-        <div className="relative min-w-[220px] flex-1">
+        <div className="relative min-w-[240px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
           <input
             type="text"

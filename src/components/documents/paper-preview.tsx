@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { FileText, Printer, Settings2 } from "lucide-react";
 import type { PaperSize } from "@/contracts";
+import type { PaperOrientation } from "@/core/documents/docx-exporter";
 
 export interface LetterMetaItem {
   label: string;
@@ -48,13 +49,18 @@ export interface PaperPreviewProps {
     counselorNip: string;
   };
   initialPaperSize?: PaperSize;
+  initialOrientation?: PaperOrientation;
   initialPaddingPx?: number;
   initialLineHeight?: number;
-  onExportDocx?: (paperSize: PaperSize, printDateLabel: string) => Promise<void>;
+  onExportDocx?: (
+    paperSize: PaperSize,
+    printDateLabel: string,
+    orientation: PaperOrientation
+  ) => Promise<void>;
   children: React.ReactNode;
 }
 
-// Live Preview Kertas A4/F4 Standar Tata Naskah Dinas Pemkab Bogor + Cetak PDF 100% Client-Side
+// Live Preview Kertas A4/F4 (Potret/Lanskap) Standar Tata Naskah Dinas + Cetak PDF Client-Side
 export function PaperPreview({
   title,
   subtitle,
@@ -66,6 +72,7 @@ export function PaperPreview({
   kop,
   signature,
   initialPaperSize = "A4",
+  initialOrientation = "portrait",
   initialPaddingPx = 8,
   initialLineHeight = 1.45,
   onExportDocx,
@@ -73,6 +80,7 @@ export function PaperPreview({
 }: PaperPreviewProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const [paperSize, setPaperSize] = useState<PaperSize>(initialPaperSize);
+  const [orientation, setOrientation] = useState<PaperOrientation>(initialOrientation);
   const [cellPaddingPx, setCellPaddingPx] = useState<number>(initialPaddingPx);
   const [lineHeight, setLineHeight] = useState<number>(initialLineHeight);
   const [printDateOverride, setPrintDateOverride] = useState<string>("");
@@ -102,13 +110,20 @@ export function PaperPreview({
     const contentEl = sheetRef.current;
     if (!contentEl) return;
 
-    const printWindow = window.open("", "_blank", "width=940,height=1150");
+    const printWindow = window.open("", "_blank", "width=1020,height=1150");
     if (!printWindow) {
       window.print();
       return;
     }
 
-    const pageSizeCss = paperSize === "F4" ? "215mm 330mm" : "A4 portrait";
+    const pageSizeCss =
+      paperSize === "F4"
+        ? orientation === "landscape"
+          ? "330mm 215mm"
+          : "215mm 330mm"
+        : orientation === "landscape"
+          ? "A4 landscape"
+          : "A4 portrait";
     const clonedHtml = contentEl.innerHTML
       .replaceAll('src="/logos/', `src="${window.location.origin}/logos/`);
 
@@ -118,19 +133,21 @@ export function PaperPreview({
   <meta charset="utf-8" />
   <title>${title}</title>
   <style>
-    @page { size: ${pageSizeCss}; margin: 16mm 16mm 18mm 20mm; }
+    @page { size: ${pageSizeCss}; margin: 14mm 15mm 15mm 16mm; }
     * { box-sizing: border-box; }
     body {
       font-family: "Times New Roman", Times, serif;
       color: #000000;
       margin: 0;
       padding: 0;
-      font-size: 11.5pt;
+      font-size: 11pt;
       line-height: ${lineHeight};
     }
+    h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+    p, li { orphans: 3; widows: 3; }
     .kop { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 8px; }
     .kop-divider { border-top: 3px solid #000000; border-bottom: 1px solid #000000; height: 4px; margin-bottom: 14px; }
-    .kop-logo { width: 68px; height: 68px; object-fit: contain; }
+    .kop-logo { width: 64px; height: 64px; object-fit: contain; }
     .kop-text { flex: 1; text-align: center; }
     .kop-text h1, .kop-text p { margin: 0; line-height: 1.25; }
     .kop-line1 { font-size: 11.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; }
@@ -138,21 +155,24 @@ export function PaperPreview({
     .kop-school { font-size: 14pt; font-weight: 700; text-transform: uppercase; margin-top: 2px; letter-spacing: 0.4px; }
     .kop-meta { font-size: 9pt; margin-top: 2px; color: #1f2937; }
     .conf-stamp { display: inline-block; border: 1.5px solid #991b1b; color: #991b1b; padding: 2px 8px; font-size: 8.5pt; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 10px; }
-    .doc-title { text-align: center; font-weight: 700; text-transform: uppercase; font-size: 12.5pt; text-decoration: underline; margin: 8px 0 3px; }
-    .doc-subtitle { text-align: center; font-weight: 700; font-size: 10.5pt; margin: 0 0 14px; }
-    .letter-meta { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 11pt; }
+    .doc-title { text-align: center; font-weight: 700; text-transform: uppercase; font-size: 12.5pt; text-decoration: underline; margin: 8px 0 3px; break-after: avoid; page-break-after: avoid; }
+    .doc-subtitle { text-align: center; font-weight: 700; font-size: 10.5pt; margin: 0 0 14px; break-after: avoid; page-break-after: avoid; }
+    .letter-meta { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 11pt; break-inside: avoid; page-break-inside: avoid; }
     .letter-meta td { border: none !important; padding: 2px 4px !important; vertical-align: top; background: transparent !important; }
     .doc-body { text-align: justify; }
-    .doc-body h3 { font-size: 11.5pt; font-weight: 700; margin: 14px 0 6px; text-align: left; }
-    .doc-body p, .doc-body li { margin: 5px 0; }
+    .doc-body h3, .doc-body h4 { font-size: 11.5pt; font-weight: 700; margin: 12px 0 6px; text-align: left; break-after: avoid; page-break-after: avoid; }
+    .doc-body p, .doc-body li { margin: 4px 0; }
     .doc-body ul, .doc-body ol { margin: 6px 0 8px 20px; padding: 0; }
-    table.data-table, .doc-body table:not(.letter-meta) { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 10pt; page-break-inside: auto; }
-    .doc-body table:not(.letter-meta) tr { page-break-inside: avoid; }
+    table.data-table, .doc-body table:not(.letter-meta) { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 10pt; break-inside: auto; page-break-inside: auto; }
+    .doc-body table.compact-table, .keep-together { break-inside: avoid; page-break-inside: avoid; }
+    .doc-body table:not(.letter-meta) thead { display: table-header-group; }
+    .doc-body table:not(.letter-meta) tr { break-inside: avoid; page-break-inside: avoid; }
     .doc-body table:not(.letter-meta) th, .doc-body table:not(.letter-meta) td { border: 1px solid #374151; padding: ${cellPaddingPx}px; text-align: left; vertical-align: top; }
     .doc-body table:not(.letter-meta) th { background: #f1f5f9; font-weight: 700; }
-    .signature-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-top: 26px; page-break-inside: avoid; font-size: 11pt; }
-    .signature-space { height: 64px; }
-    .tembusan { margin-top: 20px; font-size: 9.5pt; page-break-inside: avoid; }
+    .signature-block, .signature-grid { break-inside: avoid; page-break-inside: avoid; }
+    .signature-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-top: 22px; font-size: 11pt; }
+    .signature-space { height: 60px; }
+    .tembusan { margin-top: 18px; font-size: 9.5pt; break-inside: avoid; page-break-inside: avoid; }
   </style>
 </head>
 <body>
@@ -170,27 +190,53 @@ export function PaperPreview({
     if (!onExportDocx) return;
     setExportingDocx(true);
     try {
-      await onExportDocx(paperSize, cityAndDate);
+      await onExportDocx(paperSize, cityAndDate, orientation);
     } finally {
       setExportingDocx(false);
     }
   }
 
+  const sheetWidthClass =
+    orientation === "landscape"
+      ? paperSize === "F4"
+        ? "max-w-[1140px] min-h-[760px]"
+        : "max-w-[1040px] min-h-[720px]"
+      : paperSize === "F4"
+        ? "max-w-[790px] min-h-[1080px]"
+        : "max-w-[750px] min-h-[980px]";
+
   return (
     <div className="flex flex-col gap-3">
       {/* Toolbar Pratinjau Dokumen */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-            Kertas: {paperSize}
-          </span>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Pilih Ukuran Kertas"
+            value={paperSize}
+            onChange={(e) => setPaperSize(e.target.value as PaperSize)}
+            className="min-h-[40px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-800 outline-none focus:border-[var(--brand-primary)]"
+          >
+            <option value="A4">Kertas A4</option>
+            <option value="F4">Kertas F4 / Folio</option>
+          </select>
+
+          <select
+            aria-label="Pilih Orientasi Halaman"
+            value={orientation}
+            onChange={(e) => setOrientation(e.target.value as PaperOrientation)}
+            className="min-h-[40px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-800 outline-none focus:border-[var(--brand-primary)]"
+          >
+            <option value="portrait">Potret</option>
+            <option value="landscape">Lanskap</option>
+          </select>
+
           <button
             type="button"
             onClick={() => setShowFormatControls((v) => !v)}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
-            <Settings2 className="h-3.5 w-3.5 text-slate-500" />
-            Atur Tata Letak
+            <Settings2 className="h-4 w-4 text-slate-500" />
+            Tata Letak
           </button>
         </div>
 
@@ -200,7 +246,7 @@ export function PaperPreview({
               type="button"
               disabled={exportingDocx}
               onClick={handleDocxClick}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--brand-primary)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--brand-primary)] hover:bg-[var(--brand-soft)] disabled:opacity-60"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--brand-primary)] bg-white px-4 py-1.5 text-sm font-semibold text-[var(--brand-primary)] hover:bg-[var(--brand-soft)] disabled:opacity-60"
             >
               <FileText className="h-4 w-4" />
               {exportingDocx ? "Menyiapkan Word..." : "Unduh Word (.docx)"}
@@ -209,29 +255,18 @@ export function PaperPreview({
           <button
             type="button"
             onClick={handlePrintPdf}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 py-1.5 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
           >
             <Printer className="h-4 w-4" />
-            Cetak / Simpan PDF ({paperSize})
+            Unduh / Cetak PDF ({paperSize})
           </button>
         </div>
       </div>
 
-      {/* Pengaturan Format Kertas, Padding Sel, Line Height & Tanggal */}
+      {/* Pengaturan Tambahan Padding Sel, Line Height & Tanggal */}
       {showFormatControls && (
-        <div className="animate-fade-slide grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-slate-600">Ukuran Kertas</span>
-            <select
-              value={paperSize}
-              onChange={(e) => setPaperSize(e.target.value as PaperSize)}
-              className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
-            >
-              <option value="A4">A4 (210 × 297 mm)</option>
-              <option value="F4">F4 / Folio (215 × 330 mm)</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-xs">
+        <div className="animate-fade-slide grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
+          <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-semibold text-slate-600">
               Padding Tabel ({cellPaddingPx}px)
             </span>
@@ -243,7 +278,7 @@ export function PaperPreview({
               onChange={(e) => setCellPaddingPx(Number(e.target.value))}
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs">
+          <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-semibold text-slate-600">
               Spasi Baris ({lineHeight.toFixed(2)})
             </span>
@@ -256,14 +291,14 @@ export function PaperPreview({
               onChange={(e) => setLineHeight(Number(e.target.value))}
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs">
+          <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-semibold text-slate-600">Tanggal Surat (Opsional)</span>
             <input
               type="text"
               placeholder="Contoh: 10 Desember 2026"
               value={printDateOverride}
               onChange={(e) => setPrintDateOverride(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
+              className="min-h-[42px] rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm text-slate-900"
             />
           </label>
         </div>
@@ -277,9 +312,7 @@ export function PaperPreview({
             lineHeight,
             ["--cell-pad" as string]: `${cellPaddingPx}px`,
           }}
-          className={`font-doc-serif mx-auto bg-white p-6 text-slate-950 shadow-md sm:p-10 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-500 [&_td]:p-[var(--cell-pad)] [&_th]:border [&_th]:border-slate-500 [&_th]:bg-slate-100 [&_th]:p-[var(--cell-pad)] [&_th]:text-left ${
-            paperSize === "F4" ? "max-w-[790px] min-h-[1080px]" : "max-w-[750px] min-h-[980px]"
-          }`}
+          className={`font-doc-serif mx-auto bg-white p-6 text-slate-950 shadow-md sm:p-10 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-500 [&_td]:p-[var(--cell-pad)] [&_th]:border [&_th]:border-slate-500 [&_th]:bg-slate-100 [&_th]:p-[var(--cell-pad)] [&_th]:text-left ${sheetWidthClass}`}
         >
           {/* Kop Surat Resmi 2 Logo */}
           <div className="kop flex items-center justify-between gap-3 pb-2">
@@ -360,7 +393,7 @@ export function PaperPreview({
 
           {/* Blok Tanda Tangan Resmi */}
           {signatureLayout === "four_party" ? (
-            <div className="mt-7 space-y-6 text-[13px]">
+            <div className="signature-block mt-7 space-y-6 text-[13px]">
               <div className="signature-grid grid grid-cols-2 gap-8">
                 <div>
                   <p>Pihak Kedua,</p>

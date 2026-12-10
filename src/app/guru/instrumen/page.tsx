@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { SupportAssessmentResult, SupportInstrumentType } from "@/contracts";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import { compareClassLabels } from "@/core/domain/class-order";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
@@ -57,11 +59,11 @@ export default function GuruInstrumenSmpPage() {
     setLoading(true);
     setError(null);
     try {
-      const [resSupp, resSch] = await Promise.all([
+      const [resSupp, jsonSch] = await Promise.all([
         fetch("/api/v1/assessments/support"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data: SchoolSettingsBundle }>("/api/v1/school"),
       ]);
-      const [jsonSupp, jsonSch] = await Promise.all([resSupp.json(), resSch.json()]);
+      const jsonSupp = await resSupp.json();
       if (!jsonSupp.success || !jsonSch.success) {
         throw new Error("Gagal memuat hasil instrumen pendukung SMP.");
       }
@@ -90,7 +92,9 @@ export default function GuruInstrumenSmpPage() {
 
   const activeTabMeta = TABS.find((t) => t.key === activeTab) ?? TABS[0];
   const byInstrument = responses.filter((r) => r.instrumentType === activeTab);
-  const availableClasses = Array.from(new Set(byInstrument.map((r) => r.className))).sort();
+  const availableClasses = Array.from(new Set(byInstrument.map((r) => r.className))).sort(
+    compareClassLabels
+  );
   const filtered = classFilter
     ? byInstrument.filter((r) => r.className === classFilter)
     : byInstrument;
@@ -243,10 +247,15 @@ export default function GuruInstrumenSmpPage() {
             kop={docMeta.kop}
             signature={docMeta.signature}
             initialPaperSize={docMeta.printSettings.paperSize}
-            onExportDocx={async (paperSize, cityAndDate) => {
+            onExportDocx={async (
+              paperSize,
+              cityAndDate,
+              orientation: PaperOrientation = "portrait"
+            ) => {
               await exportDocumentToDocx({
                 filename: `Rekap_${activeTab}_SMP`,
                 paperSize,
+                orientation,
                 kop: {
                   agencyLine1: docMeta.kop.agencyLine1,
                   agencyLine2: docMeta.kop.agencyLine2,
@@ -258,17 +267,19 @@ export default function GuruInstrumenSmpPage() {
                 },
                 documentTitle: activeTabMeta.docTitle,
                 documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-                paragraphs: [],
-                table: {
-                  headers: ["No", "Nama Siswa", "Kelas", "Dominan", "Rekomendasi SMP"],
-                  rows: filtered.map((r, i) => [
-                    String(i + 1),
-                    r.studentName,
-                    r.className,
-                    `${r.result.dominantCode} (${r.result.dominantLabel})`,
-                    r.result.smpRecommendation,
-                  ]),
-                },
+                blocks: [
+                  {
+                    type: "table",
+                    headers: ["No", "Nama Siswa", "Kelas", "Dominan", "Rekomendasi SMP"],
+                    rows: filtered.map((r, i) => [
+                      String(i + 1),
+                      r.studentName,
+                      r.className,
+                      `${r.result.dominantCode} (${r.result.dominantLabel})`,
+                      r.result.smpRecommendation,
+                    ]),
+                  },
+                ],
                 signature: {
                   ...docMeta.signature,
                   cityAndDate,

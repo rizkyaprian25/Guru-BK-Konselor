@@ -8,6 +8,7 @@ import type {
   NetriAttendanceAlert,
   NetriClass,
   NetriStudent,
+  PaperSize,
   SupportAssessmentResult,
 } from "@/contracts";
 import type { SociogramNode } from "@/core/domain/sociometry-engine";
@@ -18,7 +19,8 @@ import {
   type SchoolSettingsBundle,
 } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import { PageHeader } from "@/components/ui/page-header";
 import { StudentPicker } from "@/components/ui/student-picker";
 import { useToast } from "@/components/ui/toast-provider";
@@ -83,11 +85,12 @@ function RaporBkContent() {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, schoolRes] = await Promise.all([
-        fetch("/api/v1/netri/overview"),
-        fetch("/api/v1/school"),
+      const [ovJson, schoolJson] = await Promise.all([
+        cachedFetchJson<{ success: boolean; data: { classes?: NetriClass[] } }>(
+          "/api/v1/netri/overview"
+        ),
+        cachedFetchJson<{ success: boolean; data: SchoolSettingsBundle }>("/api/v1/school"),
       ]);
-      const [ovJson, schoolJson] = await Promise.all([ovRes.json(), schoolRes.json()]);
 
       if (ovJson.success) {
         setClasses(ovJson.data.classes ?? []);
@@ -118,7 +121,11 @@ function RaporBkContent() {
     }
   }
 
-  async function handleExportDocx() {
+  async function handleExportDocx(
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation: PaperOrientation = "portrait"
+  ) {
     if (!profile || !schoolMeta) return;
 
     const isBukuPribadi = mode === "buku_pribadi";
@@ -178,9 +185,14 @@ function RaporBkContent() {
       );
     }
 
+    const introParagraph = isBukuPribadi
+      ? "Dokumen rahasia internal Guru Bimbingan dan Konseling sesuai Kode Etik ABKIN. Dilarang menyebarluaskan catatan konseling maupun kronologi kasus di luar kepentingan pembinaan profesional."
+      : "Laporan ini disusun untuk memberikan gambaran menyeluruh perkembangan pribadi, sosial, belajar, dan potensi karier putra/putri Bapak/Ibu agar terjalin pendampingan sinergis antara sekolah dan keluarga.";
+
     await exportDocumentToDocx({
       filename: `${isBukuPribadi ? "Buku_Pribadi" : "Rapor_BK"}_${profile.student.fullName.replace(/\s+/g, "_")}`,
-      paperSize: schoolMeta.printSettings.paperSize,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation,
       kop: {
         agencyLine1: schoolMeta.kop.agencyLine1,
         agencyLine2: schoolMeta.kop.agencyLine2,
@@ -197,24 +209,24 @@ function RaporBkContent() {
         ? "BUKU PRIBADI & REKAM KONSELING PESERTA DIDIK"
         : "LAPORAN PERKEMBANGAN PESERTA DIDIK (RAPOR BK)",
       documentSubtitle: `${profile.student.fullName} • NIS ${profile.student.nis} • Kelas ${profile.student.className}`,
-      paragraphs: [
+      blocks: [
+        { type: "paragraph", body: introParagraph },
         {
-          body: isBukuPribadi
-            ? "Dokumen rahasia internal Guru Bimbingan dan Konseling sesuai Kode Etik ABKIN. Dilarang menyebarluaskan catatan konseling maupun kronologi kasus di luar kepentingan pembinaan profesional."
-            : "Laporan ini disusun untuk memberikan gambaran menyeluruh perkembangan pribadi, sosial, belajar, dan potensi karier putra/putri Bapak/Ibu agar terjalin pendampingan sinergis antara sekolah dan keluarga.",
+          type: "table",
+          headers: ["Aspek Perkembangan & Layanan BK", "Deskripsi & Hasil Pemetaan"],
+          rows,
+          keepTogether: true,
         },
       ],
-      table: {
-        headers: ["Aspek Perkembangan & Layanan BK", "Deskripsi & Hasil Pemetaan"],
-        rows,
-      },
       signature: {
         principalTitle: schoolMeta.signature.principalTitle,
         principalName: schoolMeta.signature.principalName,
         principalNip: schoolMeta.signature.principalNip,
-        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
-          new Date().toISOString()
-        )}`,
+        cityAndDate:
+          cityAndDate ??
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
+            new Date().toISOString()
+          )}`,
         counselorTitle: schoolMeta.signature.counselorTitle,
         counselorName: schoolMeta.signature.counselorName,
         counselorIdLabel: schoolMeta.signature.counselorIdLabel,
@@ -332,7 +344,7 @@ function RaporBkContent() {
                     : "Laporan perkembangan ini disusun sebagai bahan komunikasi konstruktif antara sekolah dan orang tua/wali dalam mendukung pertumbuhan pribadi, sosial, kebiasaan belajar, serta kesiapan karier peserta didik."}
                 </p>
 
-                <table className="w-full border-collapse border border-black text-left">
+                <table className="compact-table w-full border-collapse border border-black text-left">
                   <thead>
                     <tr className="bg-slate-100">
                       <th className="w-[36%] border border-black px-2.5 py-1.5 font-bold">

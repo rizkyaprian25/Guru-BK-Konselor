@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Save } from "lucide-react";
 import type { BkDomain, ClassNeedProfile, ImuPdItem } from "@/contracts";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
@@ -31,12 +32,14 @@ export default function GuruProfilKelasPage() {
     setLoading(true);
     setError(null);
     try {
-      const [imuRes, schRes] = await Promise.all([
+      const [imuRes, schJson] = await Promise.all([
         fetch("/api/v1/assessments/imupd"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
+          "/api/v1/school"
+        ),
       ]);
-      const [json, schJson] = await Promise.all([imuRes.json(), schRes.json()]);
-      if (!json.success || !schJson.success) {
+      const json = await imuRes.json();
+      if (!json.success || !schJson.success || !schJson.data) {
         throw new Error("Gagal memuat profil kelas & bank soal.");
       }
       setClassProfiles(json.data.classProfiles);
@@ -143,7 +146,7 @@ export default function GuruProfilKelasPage() {
       </div>
 
       {/* Ringkasan Per Kelas */}
-      <section className="grid gap-4 md:grid-cols-3">
+      <section className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
         {filteredClasses.map((cp) => (
           <article
             key={cp.classId}
@@ -199,10 +202,11 @@ export default function GuruProfilKelasPage() {
         kop={docMeta.kop}
         signature={docMeta.signature}
         initialPaperSize={docMeta.printSettings.paperSize}
-        onExportDocx={async (paperSize, cityAndDate) => {
+        onExportDocx={async (paperSize, cityAndDate, orientation) => {
           await exportDocumentToDocx({
             filename: `Profil_Kebutuhan_Kelas_${gradeFilter}`,
             paperSize,
+            orientation,
             kop: {
               agencyLine1: docMeta.kop.agencyLine1,
               agencyLine2: docMeta.kop.agencyLine2,
@@ -214,32 +218,35 @@ export default function GuruProfilKelasPage() {
             },
             documentTitle: "LAPORAN PROFIL KEBUTUHAN KELAS (IMU-PD)",
             documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-            paragraphs: [
+            blocks: [
               {
+                type: "paragraph",
                 heading: "Ringkasan Pemetaan Kelas",
                 body: `Rekap kebutuhan kelas mencakup ${filteredClasses.length} rombongan belajar hasil pengolahan Instrumen Masalah Umum Peserta Didik (IMU-PD).`,
               },
+              {
+                type: "table",
+                headers: [
+                  "Kelas",
+                  "Responden",
+                  "Pribadi (%)",
+                  "Sosial (%)",
+                  "Belajar (%)",
+                  "Karir (%)",
+                  "Topik Prioritas Utama",
+                ],
+                rows: filteredClasses.map((cp) => [
+                  cp.className,
+                  `${cp.respondentCount}/${cp.totalStudents}`,
+                  `${cp.averagePercentageByDomain.pribadi}%`,
+                  `${cp.averagePercentageByDomain.sosial}%`,
+                  `${cp.averagePercentageByDomain.belajar}%`,
+                  `${cp.averagePercentageByDomain.karir}%`,
+                  cp.topPriorityTopics[0]?.materiLayanan ?? "-",
+                ]),
+                keepTogether: false,
+              },
             ],
-            table: {
-              headers: [
-                "Kelas",
-                "Responden",
-                "Pribadi (%)",
-                "Sosial (%)",
-                "Belajar (%)",
-                "Karir (%)",
-                "Topik Prioritas Utama",
-              ],
-              rows: filteredClasses.map((cp) => [
-                cp.className,
-                `${cp.respondentCount}/${cp.totalStudents}`,
-                `${cp.averagePercentageByDomain.pribadi}%`,
-                `${cp.averagePercentageByDomain.sosial}%`,
-                `${cp.averagePercentageByDomain.belajar}%`,
-                `${cp.averagePercentageByDomain.karir}%`,
-                cp.topPriorityTopics[0]?.materiLayanan ?? "-",
-              ]),
-            },
             signature: {
               ...docMeta.signature,
               cityAndDate,

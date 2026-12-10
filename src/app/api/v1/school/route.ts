@@ -3,7 +3,8 @@ import { z } from "zod";
 import { CounselorProfileSchema, SchoolBkProfileSchema } from "@/contracts";
 import { requireGuruSession } from "@/core/api/auth-guard";
 import { apiSuccess, handleRouteError } from "@/core/api/response";
-import { getNetriAdapter } from "@/core/data/netri-adapter";
+import { MOCK_NETRI_SCHOOL } from "@/core/data/mock-netri-seed";
+import { getActiveNetriSchool, isSupabaseMode } from "@/core/data/supabase-admin";
 import {
   getSchoolAndCounselorSettings,
   updateSchoolProfile,
@@ -20,14 +21,14 @@ export async function GET(request: NextRequest) {
     const auth = await requireGuruSession(request);
     if (auth.response) return auth.response;
 
-    const adapter = getNetriAdapter();
-    const [overview, settings] = await Promise.all([
-      adapter.getSchoolOverview(),
+    // Ambil 1 baris identitas sekolah saja (tanpa memicu 4 query overview kelas & absensi)
+    const [netriSchool, settings] = await Promise.all([
+      isSupabaseMode() ? getActiveNetriSchool() : Promise.resolve(MOCK_NETRI_SCHOOL),
       getSchoolAndCounselorSettings(),
     ]);
 
     return apiSuccess({
-      netriSchool: overview.school,
+      netriSchool,
       ...settings,
     });
   } catch (err) {

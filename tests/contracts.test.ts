@@ -315,3 +315,112 @@ test("StudentVerifyInputSchema & MockNetriAdapter mendukung verifikasi Kelas + N
   assert.ok(searchRes.total >= 1);
   assert.ok(searchRes.items.some((s) => s.id === firstStudent.id));
 });
+
+test("sortNetriClasses & compareClassLabels mengurutkan kelas tepat dari VII (7A) hingga IX (9G)", async () => {
+  const { sortNetriClasses, compareClassLabels } = await import(
+    "@/core/domain/class-order"
+  );
+
+  const scrambled = [
+    { id: "c9g", name: "9G", gradeLevel: "IX" as const },
+    { id: "c9a", name: "9A", gradeLevel: "IX" as const },
+    { id: "c8b", name: "8B", gradeLevel: "VIII" as const },
+    { id: "c7h", name: "7H", gradeLevel: "VII" as const },
+    { id: "c7a", name: "7A", gradeLevel: "VII" as const },
+    { id: "c8a", name: "8A", gradeLevel: "VIII" as const },
+  ];
+
+  const sorted = sortNetriClasses(scrambled).map((c) => c.name);
+  assert.deepEqual(sorted, ["7A", "7H", "8A", "8B", "9A", "9G"]);
+
+  const labels = ["IX-A", "VII-B", "VIII-A", "VII-A"].sort(compareClassLabels);
+  assert.deepEqual(labels, ["VII-A", "VII-B", "VIII-A", "IX-A"]);
+});
+
+test("resolveDocxBlocks mempertahankan urutan persis blok tabel dan paragraf (BAB I sebelum BAB II-VI)", async () => {
+  const { resolveDocxBlocks } = await import("@/core/documents/docx-exporter");
+  const blocks = resolveDocxBlocks({
+    blocks: [
+      { type: "paragraph", heading: "BAB I. Identitas", body: "" },
+      { type: "table", headers: ["A", "B"], rows: [["Sekolah", "SMPN 3"]], keepTogether: true },
+      { type: "paragraph", heading: "BAB II. Rasional", body: "Isi rasional." },
+    ],
+  });
+  assert.equal(blocks.length, 3);
+  assert.equal(blocks[0].type, "paragraph");
+  assert.equal(blocks[1].type, "table");
+  assert.equal(blocks[2].type, "paragraph");
+});
+
+test("buildDocxDocument menghasilkan OOXML valid berisi keepNext, cantSplit, landscape, dan BAB I sebelum BAB II", async () => {
+  const zlib = await import("node:zlib");
+  const { Packer } = await import("docx");
+  const { buildDocxDocument } = await import("@/core/documents/docx-exporter");
+
+  const doc = await buildDocxDocument({
+    filename: "Test_Prota_Landscape",
+    paperSize: "F4",
+    orientation: "landscape",
+    kop: {
+      agencyLine1: "PEMERINTAH KABUPATEN BOGOR",
+      agencyLine2: "DINAS PENDIDIKAN",
+      schoolName: "SMP NEGERI 3 CIBUNGBULANG",
+      schoolAddress: "Jl. Raya Cemplang KM 04",
+      schoolContact: "Telp. (0251) 123456",
+    },
+    documentTitle: "PROGRAM TAHUNAN BIMBINGAN DAN KONSELING",
+    blocks: [
+      {
+        type: "table",
+        headers: ["BAB I. Identitas", "Keterangan"],
+        rows: [["Sekolah", "SMPN 3 Cibungbulang"]],
+        keepTogether: true,
+      },
+      {
+        type: "paragraph",
+        heading: "BAB II. Rasional",
+        body: "Rasional layanan BK SMP.",
+      },
+    ],
+    signature: {
+      principalTitle: "Kepala Sekolah,",
+      principalName: "Dra. Juwariyah, M.Pd",
+      principalNip: "NIP 196801011990012001",
+      cityAndDate: "Cibungbulang, 10 Desember 2026",
+      counselorTitle: "Guru BK,",
+      counselorName: "Nika Musrifah, S.Pd",
+      counselorNip: "NIP 199001012020012002",
+    },
+  });
+
+  const buf = await Packer.toBuffer(doc);
+  // Ekstrak word/document.xml langsung dari kontainer ZIP OOXML
+  let xmlText = "";
+  let offset = 0;
+  while (offset + 30 < buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
+    const compression = buf.readUInt16LE(offset + 8);
+    const compressedSize = buf.readUInt32LE(offset + 18);
+    const nameLen = buf.readUInt16LE(offset + 26);
+    const extraLen = buf.readUInt16LE(offset + 28);
+    const name = buf.toString("utf8", offset + 30, offset + 30 + nameLen);
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (name === "word/document.xml") {
+      const slice = buf.subarray(dataStart, dataEnd);
+      xmlText =
+        compression === 8
+          ? zlib.inflateRawSync(slice).toString("utf8")
+          : slice.toString("utf8");
+      break;
+    }
+    offset = dataEnd;
+  }
+
+  assert.ok(xmlText.length > 0, "word/document.xml harus ditemukan dalam paket .docx");
+  assert.ok(xmlText.includes("w:cantSplit"), "OOXML harus menyertakan w:cantSplit");
+  assert.ok(xmlText.includes("w:keepNext"), "OOXML harus menyertakan w:keepNext");
+  assert.ok(xmlText.includes('w:orient="landscape"'), "OOXML harus menyertakan orientasi landscape");
+  const idxBab1 = xmlText.indexOf("BAB I. Identitas");
+  const idxBab2 = xmlText.indexOf("BAB II. Rasional");
+  assert.ok(idxBab1 > -1 && idxBab2 > -1 && idxBab1 < idxBab2, "BAB I harus muncul sebelum BAB II");
+});

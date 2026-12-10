@@ -7,10 +7,13 @@ import type {
   NetriClass,
   NetriSchool,
   NetriTeacher,
+  PaperSize,
   SchoolBkProfile,
 } from "@/contracts";
+import { cachedFetchJson, invalidateClientCache } from "@/core/offline/client-cache";
 import { compressLogoToWebpDataUri } from "@/core/documents/image-compressor";
-import { buildDocumentMeta } from "@/core/documents/kop-helper";
+import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
+import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
@@ -38,23 +41,26 @@ export default function GuruSekolahPage() {
     setLoading(true);
     setError(null);
     try {
-      const [schoolRes, homeroomRes] = await Promise.all([
-        fetch("/api/v1/school"),
-        fetch("/api/v1/school/homerooms"),
-      ]);
       const [json, homeroomJson] = await Promise.all([
-        schoolRes.json(),
-        homeroomRes.json(),
+        cachedFetchJson<{ success: boolean; error?: { message?: string }; data?: SchoolSettingsBundle }>(
+          "/api/v1/school"
+        ),
+        cachedFetchJson<{
+          success: boolean;
+          data?: { classes: NetriClass[]; teachers: NetriTeacher[] };
+        }>("/api/v1/school/homerooms"),
       ]);
-      if (!json.success) throw new Error(json.error?.message ?? "Gagal memuat profil sekolah.");
+      if (!json.success || !json.data) {
+        throw new Error(json.error?.message ?? "Gagal memuat profil sekolah.");
+      }
       setNetriSchool(json.data.netriSchool);
       setSchoolProfile(json.data.schoolProfile);
       setCounselorProfile(json.data.counselorProfile);
 
-      if (homeroomJson.success) {
-        const clsList = homeroomJson.data.classes as NetriClass[];
+      if (homeroomJson.success && homeroomJson.data) {
+        const clsList = homeroomJson.data.classes;
         setHomeroomClasses(clsList);
-        setTeachers(homeroomJson.data.teachers as NetriTeacher[]);
+        setTeachers(homeroomJson.data.teachers);
         const draftMap: Record<string, string> = {};
         for (const c of clsList) {
           draftMap[c.id] = c.homeroomTeacherId ?? "";
@@ -98,6 +104,8 @@ export default function GuruSekolahPage() {
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error?.message ?? "Gagal menyimpan.");
+      invalidateClientCache("/api/v1/school");
+      invalidateClientCache("/api/v1/netri/overview");
       toast.success("Pengaturan sekolah dan profil Guru BK tersimpan.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menyimpan data.");
@@ -124,6 +132,10 @@ export default function GuruSekolahPage() {
       }
       setHomeroomClasses(json.data.classes);
       setTeachers(json.data.teachers);
+      invalidateClientCache("/api/v1/school");
+      invalidateClientCache("/api/v1/netri/overview");
+      invalidateClientCache("/api/v1/netri/students");
+      invalidateClientCache("/api/v1/siswa/classes");
       toast.success("Daftar Wali Kelas 7A–9G berhasil disimpan.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menyimpan wali kelas.");
@@ -464,6 +476,39 @@ export default function GuruSekolahPage() {
         kop={docMeta.kop}
         signature={docMeta.signature}
         initialPaperSize={docMeta.printSettings.paperSize}
+        onExportDocx={async (
+          paperSize: PaperSize,
+          cityAndDate: string,
+          orientation: PaperOrientation
+        ) => {
+          await exportDocumentToDocx({
+            filename: "Contoh_Kop_Surat_SMPN3_Cibungbulang",
+            paperSize,
+            orientation,
+            kop: {
+              agencyLine1: docMeta.kop.agencyLine1,
+              agencyLine2: docMeta.kop.agencyLine2,
+              schoolName: docMeta.kop.schoolName,
+              schoolAddress: docMeta.kop.addressLine,
+              schoolContact: docMeta.kop.contactLine,
+              agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+              schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
+            },
+            documentTitle: "CONTOH FORMAT KOP SURAT & TANDA TANGAN RESMI",
+            documentSubtitle: `Tahun Ajaran ${netriSchool.activeAcademicYear}`,
+            blocks: [
+              {
+                type: "paragraph",
+                body: `Dokumen contoh ini menampilkan tampilan resmi kop surat 2 logo, ukuran kertas ${paperSize}, serta blok tanda tangan Kepala Sekolah dan Guru BK yang diterapkan otomatis pada seluruh laporan PDF dan Word.`,
+              },
+            ],
+            signature: {
+              ...docMeta.signature,
+              cityAndDate,
+            },
+          });
+          toast.success("Contoh format surat (.docx) berhasil diunduh.");
+        }}
       >
         <p>
           Dokumen contoh ini menampilkan tampilan resmi kop surat 2 logo, ukuran kertas{" "}

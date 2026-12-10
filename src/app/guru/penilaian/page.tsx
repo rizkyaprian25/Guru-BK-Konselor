@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Check, ExternalLink } from "lucide-react";
 import type { EvaluationRole } from "@/contracts";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
@@ -46,11 +47,11 @@ export default function GuruPenilaianPage() {
     setLoading(true);
     setError(null);
     try {
-      const [resEv, resSch] = await Promise.all([
+      const [resEv, jsonSch] = await Promise.all([
         fetch("/api/v1/evaluations"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data: SchoolSettingsBundle }>("/api/v1/school"),
       ]);
-      const [jsonEv, jsonSch] = await Promise.all([resEv.json(), resSch.json()]);
+      const jsonEv = await resEv.json();
       if (!jsonEv.success || !jsonSch.success) {
         throw new Error("Gagal memuat rekap penilaian pelayanan BK.");
       }
@@ -158,10 +159,15 @@ export default function GuruPenilaianPage() {
         kop={docMeta.kop}
         signature={docMeta.signature}
         initialPaperSize={docMeta.printSettings.paperSize}
-        onExportDocx={async (paperSize, cityAndDate) => {
+        onExportDocx={async (
+          paperSize,
+          cityAndDate,
+          orientation: PaperOrientation = "portrait"
+        ) => {
           await exportDocumentToDocx({
             filename: "Laporan_Penilaian_Layanan_BK_SMP",
             paperSize,
+            orientation,
             kop: {
               agencyLine1: docMeta.kop.agencyLine1,
               agencyLine2: docMeta.kop.agencyLine2,
@@ -173,16 +179,39 @@ export default function GuruPenilaianPage() {
             },
             documentTitle: "LAPORAN EVALUASI KEPUASAN PELAYANAN BK",
             documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-            paragraphs: [],
-            table: {
-              headers: ["Peran Penilai", "Responden", "Skor Rata-rata (1-4)", "Komentar / Masukan"],
-              rows: items.map((it) => [
-                ROLE_LABELS[it.role],
-                it.respondentLabel,
-                String(it.averageScore),
-                it.commentText || "-",
-              ]),
-            },
+            blocks: [
+              {
+                type: "paragraph",
+                heading: "1. Ringkasan Kepuasan Per Peran",
+                body: `Rekapitulasi kepuasan layanan BK dari ${items.length} responden lintas peserta didik, orang tua/wali, serta kepala sekolah dan guru mata pelajaran.`,
+              },
+              {
+                type: "table",
+                headers: ["Peran Penilai", "Jumlah Responden", "Rata-rata Skor (Maks 4,00)", "Persentase Kepuasan"],
+                rows: summaries.map((s) => [
+                  ROLE_LABELS[s.role],
+                  String(s.respondentCount),
+                  String(s.averageScore),
+                  `${s.percentage}%`,
+                ]),
+                keepTogether: true,
+              },
+              {
+                type: "paragraph",
+                heading: "2. Masukan & Saran Responden",
+                body: "Daftar skor serta catatan masukan tertulis dari responden survei layanan Bimbingan dan Konseling.",
+              },
+              {
+                type: "table",
+                headers: ["Peran Penilai", "Responden", "Skor Rata-rata (1-4)", "Komentar / Masukan"],
+                rows: items.map((it) => [
+                  ROLE_LABELS[it.role],
+                  it.respondentLabel,
+                  String(it.averageScore),
+                  it.commentText || "-",
+                ]),
+              },
+            ],
             signature: {
               ...docMeta.signature,
               cityAndDate,
@@ -192,7 +221,7 @@ export default function GuruPenilaianPage() {
         }}
       >
         <h3>1. Ringkasan Kepuasan Per Peran</h3>
-        <table>
+        <table className="compact-table">
           <thead>
             <tr>
               <th>Peran Penilai</th>

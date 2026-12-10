@@ -2,14 +2,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { BookOpenCheck, Check, Copy, Plus, Save, Sparkles } from "lucide-react";
-import type { NetriClass, RplApproach, RplDocument } from "@/contracts";
+import type { NetriClass, PaperSize, RplApproach, RplDocument } from "@/contracts";
+import { cachedFetchJson, invalidateClientCache } from "@/core/offline/client-cache";
 import {
   buildDocumentMeta,
   formatIndonesianDate,
   type SchoolSettingsBundle,
 } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import {
+  exportDocumentToDocx,
+  type PaperOrientation,
+} from "@/core/documents/docx-exporter";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast-provider";
 import {
@@ -152,22 +156,21 @@ export default function RplBkPage() {
   );
   const [saving, setSaving] = useState(false);
   const [copiedEval, setCopiedEval] = useState(false);
-  const [mobilePane, setMobilePane] = useState<"form" | "preview">("form");
 
   async function loadData() {
     setLoading(true);
     setError(null);
     try {
-      const [progRes, ovRes, schoolRes] = await Promise.all([
+      const [progRes, ovJson, schoolJson] = await Promise.all([
         fetch("/api/v1/program"),
-        fetch("/api/v1/netri/overview"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data?: { classes?: NetriClass[] } }>(
+          "/api/v1/netri/overview"
+        ),
+        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
+          "/api/v1/school"
+        ),
       ]);
-      const [progJson, ovJson, schoolJson] = await Promise.all([
-        progRes.json(),
-        ovRes.json(),
-        schoolRes.json(),
-      ]);
+      const progJson = await progRes.json();
 
       if (!progJson.success) {
         throw new Error(progJson.error?.message || "Gagal memuat dokumen RPL.");
@@ -179,12 +182,12 @@ export default function RplBkPage() {
         setFields(parseRplFields(loadedDocs[0]));
       }
 
-      if (ovJson.success) {
+      if (ovJson.success && ovJson.data) {
         setClasses(ovJson.data.classes ?? []);
       }
 
-      if (schoolJson.success) {
-        setSchoolMeta(buildDocumentMeta(schoolJson.data as SchoolSettingsBundle));
+      if (schoolJson.success && schoolJson.data) {
+        setSchoolMeta(buildDocumentMeta(schoolJson.data));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal memuat RPL BK.");
@@ -295,11 +298,17 @@ export default function RplBkPage() {
     ? classMap.get(activeDoc.netriClassId) || activeDoc.netriClassId
     : "-";
 
-  async function handleExportDocx() {
+  async function handleExportDocx(
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation?: PaperOrientation
+  ) {
     if (!activeDoc || !schoolMeta) return;
+    invalidateClientCache("/api/v1/program");
     await exportDocumentToDocx({
       filename: `RPL_BK_${activeDoc.approach}_${activeDoc.topicTitle.replace(/\s+/g, "_")}`,
-      paperSize: schoolMeta.printSettings.paperSize,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation: orientation ?? "portrait",
       kop: {
         agencyLine1: schoolMeta.kop.agencyLine1,
         agencyLine2: schoolMeta.kop.agencyLine2,
@@ -311,38 +320,42 @@ export default function RplBkPage() {
       },
       documentTitle: "RENCANA PELAKSANAAN LAYANAN (RPL) BIMBINGAN DAN KONSELING",
       documentSubtitle: `${APPROACH_LABELS[activeDoc.approach]} • Kelas ${targetClassLabel}`,
-      table: {
-        headers: ["Komponen RPL (Standar Permendikbud No. 111/2014)", "Rincian Layanan"],
-        rows: [
-          ["A. Komponen Layanan", fields.komponenLayanan],
-          ["B. Bidang Layanan", fields.bidangLayanan],
-          ["C. Topik / Tema Layanan", activeDoc.topicTitle],
-          ["D. Sasaran / Kelas", `Peserta Didik Kelas ${targetClassLabel}`],
-          ["E. Alokasi Waktu", fields.alokasiWaktu],
-          ["F. Fungsi Layanan", fields.fungsiLayanan],
-          ["G. Capaian Layanan", activeDoc.alurCapaian],
-          ["H. Metode / Teknik & Media", `${fields.metodeTeknik} | Media: ${fields.mediaAlat}`],
-        ],
-      },
-      paragraphs: [
-        { heading: "1. Tujuan Umum", body: fields.tujuanUmum },
-        { heading: "2. Tujuan Khusus", body: fields.tujuanKhusus },
-        { heading: "3. Tahap Awal / Pendahuluan", body: fields.tahapAwal },
+      blocks: [
         {
+          type: "table",
+          headers: ["Komponen RPL (Standar Permendikbud No. 111/2014)", "Rincian Layanan"],
+          rows: [
+            ["A. Komponen Layanan", fields.komponenLayanan],
+            ["B. Bidang Layanan", fields.bidangLayanan],
+            ["C. Topik / Tema Layanan", activeDoc.topicTitle],
+            ["D. Sasaran / Kelas", `Peserta Didik Kelas ${targetClassLabel}`],
+            ["E. Alokasi Waktu", fields.alokasiWaktu],
+            ["F. Fungsi Layanan", fields.fungsiLayanan],
+            ["G. Capaian Layanan", activeDoc.alurCapaian],
+            ["H. Metode / Teknik & Media", `${fields.metodeTeknik} | Media: ${fields.mediaAlat}`],
+          ],
+          keepTogether: true,
+          columnWidthsPct: [36, 64],
+        },
+        { type: "paragraph", heading: "1. Tujuan Umum", body: fields.tujuanUmum },
+        { type: "paragraph", heading: "2. Tujuan Khusus", body: fields.tujuanKhusus },
+        { type: "paragraph", heading: "3. Tahap Awal / Pendahuluan", body: fields.tahapAwal },
+        {
+          type: "paragraph",
           heading: `4. Tahap Inti (${activeDoc.approach})`,
           body: fields.tahapInti,
         },
-        { heading: "5. Tahap Penutup", body: fields.tahapPenutup },
-        { heading: "6. Evaluasi Proses", body: fields.evaluasiProses },
-        { heading: "7. Evaluasi Hasil", body: fields.evaluasiHasil },
+        { type: "paragraph", heading: "5. Tahap Penutup", body: fields.tahapPenutup },
+        { type: "paragraph", heading: "6. Evaluasi Proses", body: fields.evaluasiProses },
+        { type: "paragraph", heading: "7. Evaluasi Hasil", body: fields.evaluasiHasil },
       ],
       signature: {
         principalTitle: schoolMeta.signature.principalTitle,
         principalName: schoolMeta.signature.principalName,
         principalNip: schoolMeta.signature.principalNip,
-        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
-          activeDoc.updatedAt
-        )}`,
+        cityAndDate:
+          cityAndDate ||
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(activeDoc.updatedAt)}`,
         counselorTitle: schoolMeta.signature.counselorTitle,
         counselorName: schoolMeta.signature.counselorName,
         counselorIdLabel: schoolMeta.signature.counselorIdLabel,
@@ -402,36 +415,13 @@ export default function RplBkPage() {
       {!loading && error && <ErrorState message={error} onRetry={loadData} />}
 
       {!loading && !error && activeDoc && (
-        <div className="space-y-4">
-          <div className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
-            <button
-              type="button"
-              onClick={() => setMobilePane("form")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "form" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
-              }`}
-            >
-              1. Isi Formulir
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobilePane("preview")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "preview" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
-              }`}
-            >
-              2. Pratinjau &amp; Cetak
-            </button>
-          </div>
-
-          <div className="grid gap-6 xl:grid-cols-12">
-            {/* Kolom Form Terstruktur RPL */}
-            <form
-              onSubmit={handleSaveRpl}
-              className={`min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs xl:col-span-5 ${
-                mobilePane === "form" ? "block" : "hidden xl:block"
-              }`}
-            >
+        <div className="space-y-6">
+          {/* Form Penyusunan RPL Lebar Penuh (Atas) */}
+          <form
+            onSubmit={handleSaveRpl}
+            className="w-full space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
                   Daftar Dokumen RPL ({docs.length})
@@ -442,7 +432,7 @@ export default function RplBkPage() {
                       key={d.id}
                       type="button"
                       onClick={() => handleSelectDoc(idx)}
-                      className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-all ${
+                      className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left text-sm font-semibold transition-all ${
                         idx === activeIndex
                           ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900"
                           : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
@@ -453,6 +443,14 @@ export default function RplBkPage() {
                   ))}
                 </div>
               </div>
+
+              <a
+                href="#pratinjau-rpl-bk"
+                className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-[var(--brand-primary)] hover:bg-blue-50"
+              >
+                Pratinjau &amp; Cetak ↓
+              </a>
+            </div>
 
               <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1.5 text-sm">
@@ -666,22 +664,20 @@ export default function RplBkPage() {
                 </label>
               </div>
 
+            <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={saving}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
               >
                 <Save className="h-4 w-4" />
                 {saving ? "Menyimpan..." : "Simpan RPL BK"}
               </button>
-            </form>
+            </div>
+          </form>
 
-            {/* Pratinjau RPL Resmi Berstandar Kemendikbud */}
-            <div
-              className={`min-w-0 xl:col-span-7 ${
-                mobilePane === "preview" ? "block" : "hidden xl:block"
-              }`}
-            >
+          {/* Pratinjau RPL Resmi Berstandar Kemendikbud (Bawah) */}
+          <section id="pratinjau-rpl-bk" className="min-w-0">
             {schoolMeta && (
               <PaperPreview
                 title="RENCANA PELAKSANAAN LAYANAN (RPL) BIMBINGAN DAN KONSELING"
@@ -692,7 +688,7 @@ export default function RplBkPage() {
                 onExportDocx={handleExportDocx}
               >
                 <div className="space-y-4 text-[11.5px] leading-relaxed">
-                  <table className="w-full border-collapse border border-black text-left">
+                  <table className="compact-table w-full border-collapse border border-black text-left">
                     <tbody>
                       <tr>
                         <td className="w-[34%] border border-black bg-slate-50 px-2.5 py-1.5 font-bold">
@@ -837,8 +833,7 @@ export default function RplBkPage() {
                 </div>
               </PaperPreview>
             )}
-            </div>
-          </div>
+          </section>
         </div>
       )}
     </div>

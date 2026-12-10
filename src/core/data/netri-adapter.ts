@@ -7,7 +7,12 @@ import type {
   VerifiedStudentSession,
 } from "@/contracts";
 import { FREE_TIER_BUDGET } from "@/core/config/free-tier-budget";
-import { getBkSupabaseClient, isSupabaseMode } from "./supabase-admin";
+import { sortNetriClasses } from "@/core/domain/class-order";
+import {
+  getActiveNetriSchool,
+  getBkSupabaseClient,
+  isSupabaseMode,
+} from "./supabase-admin";
 import {
   MOCK_ATTENDANCE_ALERTS,
   MOCK_NETRI_CLASSES,
@@ -59,7 +64,7 @@ export class MockNetriAdapter implements NetriDataAdapter {
   async getSchoolOverview() {
     return {
       school: MOCK_NETRI_SCHOOL,
-      classes: [...MOCK_NETRI_CLASSES],
+      classes: sortNetriClasses(MOCK_NETRI_CLASSES),
       totalStudents: MOCK_NETRI_STUDENTS.length,
       attendanceAlerts: [...MOCK_ATTENDANCE_ALERTS],
     };
@@ -144,7 +149,6 @@ export class SupabaseNetriAdapter implements NetriDataAdapter {
         .select(
           "id, school_id, name, grade_level, academic_year, homeroom_teacher_name, student_count"
         )
-        .order("grade_level", { ascending: true })
         .order("name", { ascending: true }),
       supabase
         .from("v_netri_students")
@@ -179,15 +183,17 @@ export class SupabaseNetriAdapter implements NetriDataAdapter {
       activeSemester: s.active_semester === "GENAP" ? "GENAP" : "GANJIL",
     };
 
-    const classes: NetriClass[] = (classesRes.data ?? []).map((c) => ({
-      id: c.id,
-      schoolId: c.school_id,
-      name: c.name,
-      gradeLevel: c.grade_level as GradeLevel,
-      academicYear: c.academic_year,
-      homeroomTeacherName: c.homeroom_teacher_name,
-      studentCount: c.student_count ?? 0,
-    }));
+    const classes: NetriClass[] = sortNetriClasses(
+      (classesRes.data ?? []).map((c) => ({
+        id: c.id,
+        schoolId: c.school_id,
+        name: c.name,
+        gradeLevel: c.grade_level as GradeLevel,
+        academicYear: c.academic_year,
+        homeroomTeacherName: c.homeroom_teacher_name,
+        studentCount: c.student_count ?? 0,
+      }))
+    );
 
     const attendanceAlerts: NetriAttendanceAlert[] = (alertsRes.data ?? []).map(
       (a) => ({

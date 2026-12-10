@@ -2,15 +2,20 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Calendar, Plus } from "lucide-react";
+import type { PaperSize } from "@/contracts";
 import type { StoredDailyJournal } from "@/core/data/bk-store";
 import { enqueueOfflineMutation } from "@/core/offline/idb-queue";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import {
   buildDocumentMeta,
   formatIndonesianDate,
   type SchoolSettingsBundle,
 } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import {
+  exportDocumentToDocx,
+  type PaperOrientation,
+} from "@/core/documents/docx-exporter";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast-provider";
 import {
@@ -51,23 +56,24 @@ export default function JurnalBkPage() {
   const [descriptionText, setDescriptionText] = useState("");
   const [achievedOutcome, setAchievedOutcome] = useState("");
   const [saving, setSaving] = useState(false);
-  const [mobilePane, setMobilePane] = useState<"form" | "preview">("form");
 
   async function loadAll() {
     setLoading(true);
     setError(null);
     try {
-      const [jRes, sRes] = await Promise.all([
+      const [jRes, sJson] = await Promise.all([
         fetch("/api/v1/journals"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
+          "/api/v1/school"
+        ),
       ]);
-      const [jJson, sJson] = await Promise.all([jRes.json(), sRes.json()]);
+      const jJson = await jRes.json();
       if (!jJson.success) {
         throw new Error(jJson.error?.message || "Gagal memuat jurnal.");
       }
       setJournals(jJson.data ?? []);
-      if (sJson.success) {
-        setSchoolMeta(buildDocumentMeta(sJson.data as SchoolSettingsBundle));
+      if (sJson.success && sJson.data) {
+        setSchoolMeta(buildDocumentMeta(sJson.data));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal memuat jurnal.");
@@ -152,13 +158,18 @@ export default function JurnalBkPage() {
     }
   }
 
-  async function handleExportDocx() {
+  async function handleExportDocx(
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation?: PaperOrientation
+  ) {
     if (!schoolMeta) return;
     const periodLabel =
       selectedMonth === "ALL" ? "Seluruh Periode" : formatMonthLabel(selectedMonth);
     await exportDocumentToDocx({
       filename: `Jurnal_Harian_BK_${selectedMonth}`,
-      paperSize: schoolMeta.printSettings.paperSize,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation: orientation ?? "portrait",
       kop: {
         agencyLine1: schoolMeta.kop.agencyLine1,
         agencyLine2: schoolMeta.kop.agencyLine2,
@@ -170,36 +181,39 @@ export default function JurnalBkPage() {
       },
       documentTitle: "JURNAL HARIAN PELAKSANAAN LAYANAN BK",
       documentSubtitle: `Periode: ${periodLabel} • Pelaksana: ${schoolMeta.signature.counselorName}`,
-      paragraphs: [
+      blocks: [
         {
+          type: "paragraph",
           body: `Rekapitulasi pelaksanaan layanan Bimbingan dan Konseling di SMP Negeri 3 Cibungbulang sebagai dokumentasi resmi kinerja Guru BK.`,
         },
+        {
+          type: "table",
+          headers: [
+            "No",
+            "Hari / Tanggal",
+            "Sasaran / Kelas",
+            "Jenis Layanan",
+            "Uraian Kegiatan",
+            "Hasil yang Dicapai",
+          ],
+          rows: filteredJournals.map((j, idx) => [
+            String(idx + 1),
+            formatIndonesianDate(j.activityDate),
+            j.targetSubject,
+            j.serviceActivity,
+            j.descriptionText,
+            j.achievedOutcome,
+          ]),
+          keepTogether: false,
+        },
       ],
-      table: {
-        headers: [
-          "No",
-          "Hari / Tanggal",
-          "Sasaran / Kelas",
-          "Jenis Layanan",
-          "Uraian Kegiatan",
-          "Hasil yang Dicapai",
-        ],
-        rows: filteredJournals.map((j, idx) => [
-          String(idx + 1),
-          formatIndonesianDate(j.activityDate),
-          j.targetSubject,
-          j.serviceActivity,
-          j.descriptionText,
-          j.achievedOutcome,
-        ]),
-      },
       signature: {
         principalTitle: schoolMeta.signature.principalTitle,
         principalName: schoolMeta.signature.principalName,
         principalNip: schoolMeta.signature.principalNip,
-        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
-          new Date().toISOString()
-        )}`,
+        cityAndDate:
+          cityAndDate ||
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
         counselorTitle: schoolMeta.signature.counselorTitle,
         counselorName: schoolMeta.signature.counselorName,
         counselorIdLabel: schoolMeta.signature.counselorIdLabel,
@@ -231,67 +245,50 @@ export default function JurnalBkPage() {
       {!loading && error && <ErrorState message={error} onRetry={loadAll} />}
 
       {!loading && !error && (
-        <div className="space-y-4">
-          <div className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
-            <button
-              type="button"
-              onClick={() => setMobilePane("form")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "form" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
-              }`}
-            >
-              1. Isi Formulir
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobilePane("preview")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "preview" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
-              }`}
-            >
-              2. Pratinjau &amp; Cetak
-            </button>
-          </div>
-
-          <div className="grid gap-6 xl:grid-cols-12">
-            {/* Form Catat Jurnal */}
-            <form
-              onSubmit={handleSubmit}
-              className={`min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs xl:col-span-5 ${
-                mobilePane === "form" ? "block" : "hidden xl:block"
-              }`}
-            >
-              <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+        <div className="space-y-6">
+          {/* Form Catat Jurnal Lebar Penuh (Atas) */}
+          <form
+            onSubmit={handleSubmit}
+            className="w-full space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+              <div className="flex items-center gap-2">
                 <BookOpen className="h-4 w-4 text-[var(--brand-primary)]" />
                 <h2 className="text-base font-bold text-slate-900">
                   Tambah Entri Jurnal Harian
                 </h2>
               </div>
+              <a
+                href="#arsip-jurnal-bk"
+                className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-[var(--brand-primary)] hover:bg-blue-50"
+              >
+                Rekap &amp; Cetak ({filteredJournals.length}) ↓
+              </a>
+            </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-semibold text-slate-700">Tanggal Pelaksanaan</span>
-                  <input
-                    type="date"
-                    value={activityDate}
-                    onChange={(e) => setActivityDate(e.target.value)}
-                    required
-                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
-                  />
-                </label>
+            <div className="grid gap-4 md:grid-cols-2">
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">Tanggal Pelaksanaan</span>
+                <input
+                  type="date"
+                  value={activityDate}
+                  onChange={(e) => setActivityDate(e.target.value)}
+                  required
+                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                />
+              </label>
 
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-semibold text-slate-700">Semester</span>
-                  <select
-                    value={semester}
-                    onChange={(e) => setSemester(e.target.value as "GANJIL" | "GENAP")}
-                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
-                  >
-                    <option value="GANJIL">Semester Ganjil</option>
-                    <option value="GENAP">Semester Genap</option>
-                  </select>
-                </label>
-              </div>
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">Semester</span>
+                <select
+                  value={semester}
+                  onChange={(e) => setSemester(e.target.value as "GANJIL" | "GENAP")}
+                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                >
+                  <option value="GANJIL">Semester Ganjil</option>
+                  <option value="GENAP">Semester Genap</option>
+                </select>
+              </label>
 
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="font-semibold text-slate-700">
@@ -328,7 +325,9 @@ export default function JurnalBkPage() {
                   <option value="Kolaborasi Wali Kelas">Kolaborasi Wali Kelas</option>
                 </select>
               </label>
+            </div>
 
+            <div className="grid gap-4 md:grid-cols-2">
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="font-semibold text-slate-700">
                   Uraian Kegiatan &amp; Materi Pembinaan
@@ -348,7 +347,7 @@ export default function JurnalBkPage() {
                   Hasil yang Dicapai &amp; Tindak Lanjut
                 </span>
                 <textarea
-                  rows={2}
+                  rows={3}
                   required
                   value={achievedOutcome}
                   onChange={(e) => setAchievedOutcome(e.target.value)}
@@ -356,51 +355,50 @@ export default function JurnalBkPage() {
                   className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
                 />
               </label>
+            </div>
 
+            <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={saving}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
               >
                 <Plus className="h-4 w-4" />
                 {saving ? "Menyimpan..." : "Simpan Jurnal"}
               </button>
-            </form>
+            </div>
+          </form>
 
-            {/* Filter & Pratinjau Cetak */}
-            <div
-              className={`min-w-0 space-y-4 xl:col-span-7 ${
-                mobilePane === "preview" ? "block" : "hidden xl:block"
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-white p-4 shadow-xs">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-4 w-4 text-[var(--brand-primary)]" />
-                  <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                    <span>Filter Bulan:</span>
-                    <select
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(e.target.value)}
-                      className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50 px-3 text-sm font-bold text-slate-900"
-                    >
-                      <option value="ALL">Semua Bulan ({journals.length})</option>
-                      {monthOptions.map((ym) => (
-                        <option key={ym} value={ym}>
-                          {formatMonthLabel(ym)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">
-                  Ditampilkan: {filteredJournals.length} Catatan
-                </span>
+          {/* Filter & Pratinjau Cetak (Bawah) */}
+          <section id="arsip-jurnal-bk" className="min-w-0 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-white p-4 shadow-xs">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-[var(--brand-primary)]" />
+                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                  <span>Filter Bulan:</span>
+                  <select
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50 px-3 text-sm font-bold text-slate-900"
+                  >
+                    <option value="ALL">Semua Bulan ({journals.length})</option>
+                    {monthOptions.map((ym) => (
+                      <option key={ym} value={ym}>
+                        {formatMonthLabel(ym)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 text-xs font-bold text-blue-800">
+                Ditampilkan: {filteredJournals.length} Catatan
+              </span>
+            </div>
 
             {filteredJournals.length === 0 ? (
               <EmptyState
                 title="Belum ada entri jurnal pada periode ini"
-                description="Tambahkan entri jurnal layanan BK melalui formulir di samping atau ubah filter bulan."
+                description="Tambahkan entri jurnal layanan BK melalui formulir di atas atau ubah filter bulan."
               />
             ) : (
               schoolMeta && (
@@ -454,8 +452,7 @@ export default function JurnalBkPage() {
                 </PaperPreview>
               )
             )}
-            </div>
-          </div>
+          </section>
         </div>
       )}
     </div>

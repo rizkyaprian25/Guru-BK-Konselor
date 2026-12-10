@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { FilePlus2, Lock, ShieldCheck } from "lucide-react";
+import type { PaperSize } from "@/contracts";
 import { findSmpDocumentModule } from "@/core/domain/smp-document-catalog";
 import type { StoredServiceDocument } from "@/core/data/bk-fase3-store";
 import { enqueueOfflineMutation } from "@/core/offline/idb-queue";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import {
   buildDocumentMeta,
   formatIndonesianDate,
@@ -15,7 +17,10 @@ import {
   PaperPreview,
   type DocumentSignatureLayout,
 } from "@/components/documents/paper-preview";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import {
+  exportDocumentToDocx,
+  type PaperOrientation,
+} from "@/core/documents/docx-exporter";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast-provider";
 import {
@@ -64,21 +69,19 @@ export default function DynamicDocumentModulePage() {
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [confidentialNotes, setConfidentialNotes] = useState("");
   const [saving, setSaving] = useState(false);
-  const [mobilePane, setMobilePane] = useState<"form" | "preview">("form");
 
   async function loadAll() {
     if (!mod) return;
     setLoading(true);
     setError(null);
     try {
-      const [docsRes, schoolRes] = await Promise.all([
+      const [docsRes, schoolJson] = await Promise.all([
         fetch(`/api/v1/documents?slug=${encodeURIComponent(mod.slug)}`),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
+          "/api/v1/school"
+        ),
       ]);
-      const [docsJson, schoolJson] = await Promise.all([
-        docsRes.json(),
-        schoolRes.json(),
-      ]);
+      const docsJson = await docsRes.json();
 
       if (!docsJson.success) {
         throw new Error(docsJson.error?.message || "Gagal memuat arsip dokumen.");
@@ -89,8 +92,8 @@ export default function DynamicDocumentModulePage() {
       if (list.length > 0 && !selectedDocId) {
         setSelectedDocId(list[0].id);
       }
-      if (schoolJson.success) {
-        setSchoolMeta(buildDocumentMeta(schoolJson.data as SchoolSettingsBundle));
+      if (schoolJson.success && schoolJson.data) {
+        setSchoolMeta(buildDocumentMeta(schoolJson.data));
       }
 
       const defaults: Record<string, string> = {};
@@ -177,7 +180,12 @@ export default function DynamicDocumentModulePage() {
         mod.slug.includes("alih-tangan"))
   );
 
-  async function handleExportDocx(doc: StoredServiceDocument) {
+  async function handleExportDocx(
+    doc: StoredServiceDocument,
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation?: PaperOrientation
+  ) {
     if (!mod || !schoolMeta) return;
 
     const sectionParagraphs = mod.fields.map((f, idx) => ({
@@ -190,7 +198,8 @@ export default function DynamicDocumentModulePage() {
 
     await exportDocumentToDocx({
       filename: `${mod.slug}_${doc.targetSubject.replace(/\s+/g, "_")}`,
-      paperSize: schoolMeta.printSettings.paperSize,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation: orientation ?? "portrait",
       kop: {
         agencyLine1: schoolMeta.kop.agencyLine1,
         agencyLine2: schoolMeta.kop.agencyLine2,
@@ -205,24 +214,33 @@ export default function DynamicDocumentModulePage() {
         : undefined,
       documentTitle: mod.title.toUpperCase(),
       documentSubtitle: mod.subtitle,
-      table: {
-        headers: ["Informasi Administrasi Dokumen", "Keterangan Resmi"],
-        rows: [
-          ["Judul Dokumen", mod.title],
-          ["Tanggal Pelaksanaan", formatIndonesianDate(doc.documentDate)],
-          ["Sasaran / Subjek Layanan", doc.targetSubject],
-          ["Guru BK Pelaksana", schoolMeta.signature.counselorName],
-          ["Kategori Administrasi", mod.category.toUpperCase()],
-        ],
-      },
-      paragraphs: sectionParagraphs,
+      blocks: [
+        {
+          type: "table",
+          headers: ["Informasi Administrasi Dokumen", "Keterangan Resmi"],
+          rows: [
+            ["Judul Dokumen", mod.title],
+            ["Tanggal Pelaksanaan", formatIndonesianDate(doc.documentDate)],
+            ["Sasaran / Subjek Layanan", doc.targetSubject],
+            ["Guru BK Pelaksana", schoolMeta.signature.counselorName],
+            ["Kategori Administrasi", mod.category.toUpperCase()],
+          ],
+          keepTogether: true,
+          columnWidthsPct: [36, 64],
+        },
+        ...sectionParagraphs.map((p) => ({
+          type: "paragraph" as const,
+          heading: p.heading,
+          body: p.body,
+        })),
+      ],
       signature: {
         principalTitle: schoolMeta.signature.principalTitle,
         principalName: schoolMeta.signature.principalName,
         principalNip: schoolMeta.signature.principalNip,
-        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
-          doc.documentDate
-        )}`,
+        cityAndDate:
+          cityAndDate ||
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(doc.documentDate)}`,
         counselorTitle: schoolMeta.signature.counselorTitle,
         counselorName: schoolMeta.signature.counselorName,
         counselorIdLabel: schoolMeta.signature.counselorIdLabel,
@@ -279,180 +297,166 @@ export default function DynamicDocumentModulePage() {
       {!loading && error && <ErrorState message={error} onRetry={loadAll} />}
 
       {!loading && !error && (
-        <div className="space-y-4">
-          <div className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
-            <button
-              type="button"
-              onClick={() => setMobilePane("form")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "form" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
-              }`}
-            >
-              1. Isi Formulir
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobilePane("preview")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "preview" ? "bg-[var(--brand-primary)] text-white" : "text-slate-600"
-              }`}
-            >
-              2. Pratinjau &amp; Cetak
-            </button>
-          </div>
-
-          <div className="grid gap-6 xl:grid-cols-12">
-            {/* Kolom Formulir + Arsip */}
-            <div
-              className={`min-w-0 space-y-5 xl:col-span-5 ${
-                mobilePane === "form" ? "block" : "hidden xl:block"
-              }`}
-            >
-              <form
-                onSubmit={handleSubmit}
-                className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs"
-              >
-                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-                  <span className="inline-flex items-center gap-1.5 text-base font-bold text-slate-900">
-                    <FilePlus2 className="h-4 w-4 text-[var(--brand-primary)]" />
-                    Buat Laporan Baru
-                  </span>
-                  {isConfidentialDoc && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700">
-                      <Lock className="h-3.5 w-3.5" />
-                      Rahasia BK
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    <span className="font-semibold text-slate-700">
-                      Sasaran / Subjek (Siswa / Kelas)
-                    </span>
-                    <input
-                      value={targetSubject}
-                      onChange={(e) => setTargetSubject(e.target.value)}
-                      required
-                      placeholder="Contoh: Ahmad / Kelas 8B"
-                      className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    <span className="font-semibold text-slate-700">
-                      Tanggal Pelaksanaan
-                    </span>
-                    <input
-                      type="date"
-                      value={documentDate}
-                      onChange={(e) => setDocumentDate(e.target.value)}
-                      required
-                      className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
-                    />
-                  </label>
-                </div>
-
-                {mod.fields.map((field) => (
-                  <label key={field.key} className="flex flex-col gap-1.5 text-sm">
-                    <span className="font-semibold text-slate-700">{field.label}</span>
-                    {field.type === "textarea" ? (
-                      <textarea
-                        rows={3}
-                        required
-                        value={fieldValues[field.key] ?? ""}
-                        onChange={(e) =>
-                          setFieldValues((prev) => ({
-                            ...prev,
-                            [field.key]: e.target.value,
-                          }))
-                        }
-                        placeholder={field.placeholder}
-                        className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
-                      />
-                    ) : (
-                      <input
-                        type="text"
-                        required
-                        value={fieldValues[field.key] ?? ""}
-                        onChange={(e) =>
-                          setFieldValues((prev) => ({
-                            ...prev,
-                            [field.key]: e.target.value,
-                          }))
-                        }
-                        placeholder={field.placeholder}
-                        className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
-                      />
-                    )}
-                  </label>
-                ))}
-
+        <div className="space-y-6">
+          {/* Card Formulir Lebar Penuh (Atas) */}
+          <form
+            onSubmit={handleSubmit}
+            className="w-full space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-base font-bold text-slate-900">
+                  <FilePlus2 className="h-4 w-4 text-[var(--brand-primary)]" />
+                  Buat Laporan Baru
+                </span>
                 {isConfidentialDoc && (
-                  <label className="flex flex-col gap-1.5 rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 text-sm">
-                    <span className="flex items-center gap-1.5 font-bold text-rose-900">
-                      <ShieldCheck className="h-4 w-4" />
-                      Catatan Klinis Rahasia (Opsional • Internal Konselor)
-                    </span>
-                    <textarea
-                      rows={2}
-                      value={confidentialNotes}
-                      onChange={(e) => setConfidentialNotes(e.target.value)}
-                      placeholder="Contoh: Catatan asesmen sensitif khusus konselor..."
-                      className="rounded-lg border border-rose-200 bg-white p-2.5 text-sm text-slate-900"
-                    />
-                  </label>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
-                >
-                  {saving ? "Menyimpan..." : "Simpan & Buat Pratinjau"}
-                </button>
-              </form>
-
-              {/* Daftar Arsip Tersimpan */}
-              <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-xs">
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  Arsip Tersimpan ({documents.length})
-                </p>
-                {documents.length === 0 ? (
-                  <EmptyState
-                    title="Belum ada arsip untuk modul ini"
-                    description="Isi formulir di atas untuk menerbitkan berita acara atau laporan pertama."
-                  />
-                ) : (
-                  <div className="space-y-2">
-                    {documents.map((doc) => (
-                      <button
-                        key={doc.id}
-                        type="button"
-                        onClick={() => setSelectedDocId(doc.id)}
-                        className={`min-h-[44px] w-full rounded-xl border p-3.5 text-left text-sm transition-all ${
-                          activeDoc?.id === doc.id
-                            ? "border-[var(--brand-primary)] bg-blue-50 text-blue-950 shadow-xs"
-                            : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
-                        }`}
-                      >
-                        <p className="font-bold">{doc.targetSubject}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {formatIndonesianDate(doc.documentDate)}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700">
+                    <Lock className="h-3.5 w-3.5" />
+                    Rahasia BK
+                  </span>
                 )}
               </div>
+              {documents.length > 0 && (
+                <a
+                  href="#arsip-dokumen-bk"
+                  className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-[var(--brand-primary)] hover:bg-blue-50"
+                >
+                  Arsip &amp; Pratinjau ({documents.length}) ↓
+                </a>
+              )}
             </div>
 
-            {/* Kolom Pratinjau Berita Acara Formal */}
-            <div
-              className={`min-w-0 xl:col-span-7 ${
-                mobilePane === "preview" ? "block" : "hidden xl:block"
-              }`}
-            >
+            <div className="grid gap-4 md:grid-cols-2">
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">
+                  Sasaran / Subjek (Siswa / Kelas)
+                </span>
+                <input
+                  value={targetSubject}
+                  onChange={(e) => setTargetSubject(e.target.value)}
+                  required
+                  placeholder="Contoh: Ahmad / Kelas 8B"
+                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">
+                  Tanggal Pelaksanaan
+                </span>
+                <input
+                  type="date"
+                  value={documentDate}
+                  onChange={(e) => setDocumentDate(e.target.value)}
+                  required
+                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                />
+              </label>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {mod.fields.map((field) => (
+                <label
+                  key={field.key}
+                  className={`flex flex-col gap-1.5 text-sm ${
+                    field.type === "textarea" ? "md:col-span-2" : ""
+                  }`}
+                >
+                  <span className="font-semibold text-slate-700">{field.label}</span>
+                  {field.type === "textarea" ? (
+                    <textarea
+                      rows={3}
+                      required
+                      value={fieldValues[field.key] ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((prev) => ({
+                          ...prev,
+                          [field.key]: e.target.value,
+                        }))
+                      }
+                      placeholder={field.placeholder}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-900"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      value={fieldValues[field.key] ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((prev) => ({
+                          ...prev,
+                          [field.key]: e.target.value,
+                        }))
+                      }
+                      placeholder={field.placeholder}
+                      className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+
+            {isConfidentialDoc && (
+              <label className="flex flex-col gap-1.5 rounded-xl border border-rose-200 bg-rose-50/50 p-4 text-sm">
+                <span className="flex items-center gap-1.5 font-bold text-rose-900">
+                  <ShieldCheck className="h-4 w-4" />
+                  Catatan Klinis Rahasia (Opsional • Internal Konselor)
+                </span>
+                <textarea
+                  rows={2}
+                  value={confidentialNotes}
+                  onChange={(e) => setConfidentialNotes(e.target.value)}
+                  placeholder="Contoh: Catatan asesmen sensitif khusus konselor..."
+                  className="rounded-lg border border-rose-200 bg-white p-2.5 text-sm text-slate-900"
+                />
+              </label>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              >
+                {saving ? "Menyimpan..." : "Simpan & Buat Pratinjau"}
+              </button>
+            </div>
+          </form>
+
+          {/* Bagian Bawah: Daftar Arsip Tersimpan + Pratinjau Cetak */}
+          <section id="arsip-dokumen-bk" className="space-y-4">
+            <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs">
+              <p className="text-sm font-bold uppercase tracking-wide text-slate-600">
+                Arsip Tersimpan ({documents.length})
+              </p>
+              {documents.length === 0 ? (
+                <EmptyState
+                  title="Belum ada arsip untuk modul ini"
+                  description="Isi formulir di atas untuk menerbitkan berita acara atau laporan pertama."
+                />
+              ) : (
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {documents.map((doc) => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => setSelectedDocId(doc.id)}
+                      className={`min-h-[48px] w-full rounded-xl border p-3.5 text-left text-sm transition-all ${
+                        activeDoc?.id === doc.id
+                          ? "border-[var(--brand-primary)] bg-blue-50 text-blue-950 shadow-xs"
+                          : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
+                      }`}
+                    >
+                      <p className="font-bold">{doc.targetSubject}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {formatIndonesianDate(doc.documentDate)}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {activeDoc && schoolMeta && (
               <PaperPreview
                 title={mod.title.toUpperCase()}
@@ -481,10 +485,12 @@ export default function DynamicDocumentModulePage() {
                 kop={schoolMeta.kop}
                 signature={schoolMeta.signature}
                 initialPaperSize={schoolMeta.printSettings.paperSize}
-                onExportDocx={() => handleExportDocx(activeDoc)}
+                onExportDocx={(paperSize, cityAndDate, orientation) =>
+                  handleExportDocx(activeDoc, paperSize, cityAndDate, orientation)
+                }
               >
                 <div className="space-y-4 text-[11.5px] leading-relaxed">
-                  <table className="w-full border-collapse border border-black text-left">
+                  <table className="compact-table w-full border-collapse border border-black text-left">
                     <tbody>
                       <tr>
                         <td className="w-[34%] border border-black bg-slate-50 px-2.5 py-1.5 font-bold">
@@ -532,8 +538,7 @@ export default function DynamicDocumentModulePage() {
                 </div>
               </PaperPreview>
             )}
-            </div>
-          </div>
+          </section>
         </div>
       )}
     </div>

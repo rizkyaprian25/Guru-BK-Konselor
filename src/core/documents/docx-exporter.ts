@@ -26,19 +26,40 @@ export interface DocxSignatureInfo {
   counselorNip: string;
 }
 
+export type PaperOrientation = "portrait" | "landscape";
+
+export type DocxContentBlock =
+  | {
+      type: "paragraph";
+      heading?: string;
+      body: string;
+    }
+  | {
+      type: "table";
+      headers: string[];
+      rows: string[][];
+      /** Memastikan seluruh tabel tetap utuh pada satu halaman (bawaan aktif bila baris <= 12) */
+      keepTogether?: boolean;
+      columnWidthsPct?: number[];
+    };
+
 export interface DocxExportPayload {
   filename: string;
   paperSize: PaperSize;
+  orientation?: PaperOrientation;
   kop: DocxKopInfo;
   confidentialStamp?: string;
   letterMeta?: LetterMetaItem[];
   documentTitle: string;
   documentSubtitle?: string;
-  paragraphs: Array<{ heading?: string; body: string }>;
+  paragraphs?: Array<{ heading?: string; body: string }>;
   table?: {
     headers: string[];
     rows: string[][];
+    keepTogether?: boolean;
   };
+  /** Urutan blok terstruktur yang identik dengan pratinjau layar */
+  blocks?: DocxContentBlock[];
   signature: DocxSignatureInfo;
   signatureLayout?: DocumentSignatureLayout;
   extraSigners?: {
@@ -48,6 +69,29 @@ export interface DocxExportPayload {
     supervisorName?: string;
   };
   tembusan?: string[];
+}
+
+/** Mengembalikan urutan blok konten final (mendukung `blocks` baru maupun `paragraphs + table` lama). */
+export function resolveDocxBlocks(
+  payload: Pick<DocxExportPayload, "paragraphs" | "table" | "blocks">
+): DocxContentBlock[] {
+  if (payload.blocks && payload.blocks.length > 0) {
+    return payload.blocks;
+  }
+
+  const list: DocxContentBlock[] = [];
+  for (const p of payload.paragraphs ?? []) {
+    list.push({ type: "paragraph", heading: p.heading, body: p.body });
+  }
+  if (payload.table && payload.table.rows.length > 0) {
+    list.push({
+      type: "table",
+      headers: payload.table.headers,
+      rows: payload.table.rows,
+      keepTogether: payload.table.keepTogether,
+    });
+  }
+  return list;
 }
 
 // Konversi URL atau Data URI gambar menjadi PNG Uint8Array agar selalu valid bagi ImageRun docx
@@ -102,8 +146,8 @@ async function loadLogoPngBytes(
   }
 }
 
-// Ekspor Word (.docx) 100% di sisi browser klien berstandar Tata Naskah Dinas Pemkab Bogor & Kemendikbud
-export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<void> {
+// Bangun objek Document docx berstandar Tata Naskah Dinas Pemkab Bogor & Kemendikbud (dapat diuji di Node maupun Browser)
+export async function buildDocxDocument(payload: DocxExportPayload) {
   const [docx, agencyPngBytes, schoolPngBytes] = await Promise.all([
     import("docx"),
     loadLogoPngBytes(payload.kop.agencyLogoDataUri, DEFAULT_AGENCY_LOGO_PNG),
@@ -115,7 +159,7 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
     BorderStyle,
     Document,
     ImageRun,
-    Packer,
+    PageOrientation,
     Paragraph,
     Table,
     TableCell,
@@ -125,12 +169,13 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
     WidthType,
   } = docx;
 
-  // Konversi ukuran kertas ke satuan twips (1 mm = 56.6929 twips)
-  const pageWidthTwips = payload.paperSize === "F4" ? 12189 : 11906;
-  const pageHeightTwips = payload.paperSize === "F4" ? 18709 : 16838;
+  // Konversi ukuran kertas ke satuan twips (docx otomatis menukar lebar/tinggi bila orientasi LANDSCAPE)
+  const shortEdgeTwips = payload.paperSize === "F4" ? 12189 : 11906;
+  const longEdgeTwips = payload.paperSize === "F4" ? 18709 : 16838;
+  const isLandscape = payload.orientation === "landscape";
 
   const NO_BORDER = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" } as const;
-  const CELL_PAD = { top: 80, bottom: 80, left: 120, right: 120 } as const;
+  const CELL_PAD = { top: 70, bottom: 70, left: 105, right: 105 } as const;
 
   const children: Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> = [];
 
@@ -337,11 +382,13 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
     );
   }
 
-  // 3. Judul & Subjudul Dokumen
+  // 3. Judul & Subjudul Dokumen (dikunci keepNext agar tidak terpisah dari isi pertama)
   children.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { before: 180, after: payload.documentSubtitle ? 40 : 180 },
+      keepNext: true,
+      keepLines: true,
+      spacing: { before: 160, after: payload.documentSubtitle ? 40 : 160 },
       children: [
         new TextRun({
           text: payload.documentTitle.toUpperCase(),
@@ -358,7 +405,9 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
     children.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { after: 180 },
+        keepNext: true,
+        keepLines: true,
+        spacing: { after: 160 },
         children: [
           new TextRun({
             text: payload.documentSubtitle,
@@ -371,71 +420,96 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
     );
   }
 
-  // 4. Paragraf Isi Dokumen (Justified)
-  for (const item of payload.paragraphs) {
-    if (item.heading) {
-      children.push(
-        new Paragraph({
-          spacing: { before: 160, after: 60 },
-          children: [
-            new TextRun({
-              text: item.heading,
-              size: 23,
-              bold: true,
-              font: "Times New Roman",
-            }),
-          ],
-        })
-      );
-    }
-    for (const line of item.body.split("\n")) {
-      children.push(
-        new Paragraph({
-          alignment: AlignmentType.JUSTIFIED,
-          spacing: { after: 80, line: 276 },
-          children: [
-            new TextRun({ text: line, size: 22, font: "Times New Roman" }),
-          ],
-        })
-      );
-    }
-  }
+  // 4. Blok Isi Berurutan (Paragraf & Tabel) sesuai pratinjau + aturan anti-terpotong antar halaman
+  const resolvedBlocks = resolveDocxBlocks(payload);
+  for (let bIdx = 0; bIdx < resolvedBlocks.length; bIdx += 1) {
+    const block = resolvedBlocks[bIdx];
+    const nextBlock = resolvedBlocks[bIdx + 1];
 
-  // 5. Tabel Data dengan Header Berulang & Cell Padding Nyaman
-  if (payload.table && payload.table.rows.length > 0) {
-    const headerRow = new TableRow({
-      tableHeader: true,
-      children: payload.table.headers.map(
-        (h) =>
-          new TableCell({
-            shading: { fill: "E2E8F0" },
-            margins: CELL_PAD,
+    if (block.type === "paragraph") {
+      if (block.heading) {
+        children.push(
+          new Paragraph({
+            keepNext: true,
+            keepLines: true,
+            spacing: { before: 150, after: 60 },
             children: [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: h,
-                    bold: true,
-                    size: 20,
-                    font: "Times New Roman",
-                  }),
-                ],
+              new TextRun({
+                text: block.heading,
+                size: 23,
+                bold: true,
+                font: "Times New Roman",
               }),
             ],
           })
-      ),
-    });
+        );
+      }
 
-    const dataRows = payload.table.rows.map(
-      (row) =>
-        new TableRow({
+      const lines = block.body.split("\n").filter((l) => l.trim().length > 0);
+      lines.forEach((line, lIdx) => {
+        const isLastLineBeforeTable =
+          lIdx === lines.length - 1 && nextBlock?.type === "table";
+        children.push(
+          new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
+            widowControl: true,
+            keepLines: lines.length <= 4,
+            keepNext: isLastLineBeforeTable,
+            spacing: { after: 75, line: 272 },
+            children: [
+              new TextRun({ text: line, size: 22, font: "Times New Roman" }),
+            ],
+          })
+        );
+      });
+    } else if (block.type === "table" && block.rows.length > 0) {
+      const shouldKeepTogether = block.keepTogether ?? block.rows.length <= 12;
+
+      const headerRow = new TableRow({
+        tableHeader: true,
+        cantSplit: true,
+        children: block.headers.map(
+          (h, hIdx) =>
+            new TableCell({
+              width: block.columnWidthsPct?.[hIdx]
+                ? { size: block.columnWidthsPct[hIdx], type: WidthType.PERCENTAGE }
+                : undefined,
+              shading: { fill: "E2E8F0" },
+              margins: CELL_PAD,
+              children: [
+                new Paragraph({
+                  keepNext: shouldKeepTogether,
+                  keepLines: true,
+                  children: [
+                    new TextRun({
+                      text: h,
+                      bold: true,
+                      size: 20,
+                      font: "Times New Roman",
+                    }),
+                  ],
+                }),
+              ],
+            })
+        ),
+      });
+
+      const dataRows = block.rows.map((row, rIdx) => {
+        const keepWithFollowingRow =
+          shouldKeepTogether && rIdx < block.rows.length - 1;
+        return new TableRow({
           cantSplit: true,
           children: row.map(
-            (cell) =>
+            (cell, cIdx) =>
               new TableCell({
+                width: block.columnWidthsPct?.[cIdx]
+                  ? { size: block.columnWidthsPct[cIdx], type: WidthType.PERCENTAGE }
+                  : undefined,
                 margins: CELL_PAD,
                 children: [
                   new Paragraph({
+                    keepNext: keepWithFollowingRow,
+                    keepLines: true,
                     children: [
                       new TextRun({
                         text: cell,
@@ -447,19 +521,24 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
                 ],
               })
           ),
-        })
-    );
+        });
+      });
 
-    children.push(
-      new Paragraph({ spacing: { before: 80 }, children: [] }),
-      new Table({
-        width: { size: 100, type: WidthType.PERCENTAGE },
-        rows: [headerRow, ...dataRows],
-      })
-    );
+      children.push(
+        new Paragraph({
+          spacing: { before: 70, after: 0 },
+          keepNext: true,
+          children: [],
+        }),
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [headerRow, ...dataRows],
+        })
+      );
+    }
   }
 
-  // 6. Blok Tanda Tangan Fleksibel
+  // 5. Blok Tanda Tangan Fleksibel (seluruh baris dikunci utuh agar tidak pernah terpotong)
   const makeSignerCell = (
     topLine: string,
     roleLine: string,
@@ -471,13 +550,19 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
       margins: { top: 40, bottom: 40, left: 60, right: 60 },
       children: [
         new Paragraph({
+          keepNext: true,
+          keepLines: true,
           children: [new TextRun({ text: topLine, size: 22, font: "Times New Roman" })],
         }),
         new Paragraph({
-          spacing: { after: 560 },
+          keepNext: true,
+          keepLines: true,
+          spacing: { after: 540 },
           children: [new TextRun({ text: roleLine, size: 22, font: "Times New Roman" })],
         }),
         new Paragraph({
+          keepNext: Boolean(nipLine),
+          keepLines: true,
           children: [
             new TextRun({
               text: nameLine,
@@ -491,6 +576,7 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
         ...(nipLine
           ? [
               new Paragraph({
+                keepLines: true,
                 children: [new TextRun({ text: nipLine, size: 20, font: "Times New Roman" })],
               }),
             ]
@@ -625,7 +711,8 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
   if (payload.tembusan && payload.tembusan.length > 0) {
     children.push(
       new Paragraph({
-        spacing: { before: 240, after: 40 },
+        keepNext: true,
+        spacing: { before: 220, after: 40 },
         children: [
           new TextRun({
             text: "Tembusan disampaikan kepada Yth.:",
@@ -640,6 +727,7 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
     payload.tembusan.forEach((item, idx) => {
       children.push(
         new Paragraph({
+          keepNext: idx < (payload.tembusan?.length ?? 0) - 1,
           spacing: { after: 20 },
           children: [
             new TextRun({
@@ -653,7 +741,7 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
     });
   }
 
-  const doc = new Document({
+  return new Document({
     styles: {
       default: {
         document: {
@@ -669,14 +757,17 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
         properties: {
           page: {
             size: {
-              width: pageWidthTwips,
-              height: pageHeightTwips,
+              width: shortEdgeTwips,
+              height: longEdgeTwips,
+              orientation: isLandscape
+                ? PageOrientation.LANDSCAPE
+                : PageOrientation.PORTRAIT,
             },
             margin: {
-              top: 1020,
-              bottom: 1020,
-              left: 1180,
-              right: 1020,
+              top: 900,
+              bottom: 900,
+              left: 1080,
+              right: 900,
             },
           },
         },
@@ -684,6 +775,14 @@ export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<
       },
     ],
   });
+}
+
+// Ekspor Word (.docx) 100% di sisi browser klien berstandar Tata Naskah Dinas Pemkab Bogor & Kemendikbud
+export async function exportDocumentToDocx(payload: DocxExportPayload): Promise<void> {
+  const [{ Packer }, doc] = await Promise.all([
+    import("docx"),
+    buildDocxDocument(payload),
+  ]);
 
   const blob = await Packer.toBlob(doc);
   const url = URL.createObjectURL(blob);

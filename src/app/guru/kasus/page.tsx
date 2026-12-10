@@ -6,10 +6,12 @@ import type {
   EscalationLevel,
   NetriClass,
   NetriStudent,
+  PaperSize,
   WarningLetterType,
 } from "@/contracts";
 import type { DecryptedCaseRecord, StoredWarningLetter } from "@/core/data/bk-store";
 import { enqueueOfflineMutation } from "@/core/offline/idb-queue";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import {
   buildDocumentMeta,
   formatIndonesianDate,
@@ -20,7 +22,10 @@ import {
   type DocumentSignatureLayout,
   type LetterMetaItem,
 } from "@/components/documents/paper-preview";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import {
+  exportDocumentToDocx,
+  type PaperOrientation,
+} from "@/core/documents/docx-exporter";
 import { PageHeader } from "@/components/ui/page-header";
 import { StudentPicker } from "@/components/ui/student-picker";
 import { useToast } from "@/components/ui/toast-provider";
@@ -253,28 +258,29 @@ export default function KasusSuratPage() {
   const [reasonSummary, setReasonSummary] = useState("");
   const [savingLetter, setSavingLetter] = useState(false);
   const [formTab, setFormTab] = useState<"catat" | "surat" | "arsip">("catat");
-  const [mobilePane, setMobilePane] = useState<"form" | "preview">("form");
 
   async function loadAll() {
     setLoading(true);
     setError(null);
     try {
-      const [overviewRes, casesRes, schoolRes] = await Promise.all([
-        fetch("/api/v1/netri/overview"),
+      const [overviewJson, casesRes, schoolJson] = await Promise.all([
+        cachedFetchJson<{
+          success: boolean;
+          data?: { classes?: NetriClass[] };
+        }>("/api/v1/netri/overview"),
         fetch("/api/v1/cases"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{
+          success: boolean;
+          data?: SchoolSettingsBundle;
+        }>("/api/v1/school"),
       ]);
-      const [overviewJson, casesJson, schoolJson] = await Promise.all([
-        overviewRes.json(),
-        casesRes.json(),
-        schoolRes.json(),
-      ]);
+      const casesJson = await casesRes.json();
 
       if (!casesJson.success) {
         throw new Error(casesJson.error?.message || "Gagal memuat data kasus.");
       }
 
-      if (overviewJson.success) {
+      if (overviewJson.success && overviewJson.data) {
         setClasses(overviewJson.data.classes ?? []);
       }
 
@@ -496,13 +502,19 @@ export default function KasusSuratPage() {
     ];
   }, [selectedLetter, selectedTemplate]);
 
-  async function handleExportLetterDocx(letter: StoredWarningLetter) {
+  async function handleExportLetterDocx(
+    letter: StoredWarningLetter,
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation?: PaperOrientation
+  ) {
     if (!schoolMeta) return;
     const matchedClass = classes.find((c) => c.name === letter.className);
     const tpl = buildOfficialLetterContent(letter, matchedClass?.homeroomTeacherName);
     await exportDocumentToDocx({
       filename: `${letter.letterType}_${letter.studentName.replace(/\s+/g, "_")}`,
-      paperSize: schoolMeta.printSettings.paperSize,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation: orientation ?? "portrait",
       kop: {
         agencyLine1: schoolMeta.kop.agencyLine1,
         agencyLine2: schoolMeta.kop.agencyLine2,
@@ -519,13 +531,27 @@ export default function KasusSuratPage() {
       ],
       documentTitle: tpl.title,
       documentSubtitle: tpl.subtitle,
-      paragraphs: tpl.paragraphs,
-      table: tpl.table,
+      blocks: [
+        ...tpl.paragraphs.map((p) => ({
+          type: "paragraph" as const,
+          heading: p.heading,
+          body: p.body,
+        })),
+        {
+          type: "table" as const,
+          headers: tpl.table.headers,
+          rows: tpl.table.rows,
+          keepTogether: true,
+          columnWidthsPct: [38, 62],
+        },
+      ],
       signature: {
         principalTitle: schoolMeta.signature.principalTitle,
         principalName: schoolMeta.signature.principalName,
         principalNip: schoolMeta.signature.principalNip,
-        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(letter.issuedDate)}`,
+        cityAndDate:
+          cityAndDate ||
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(letter.issuedDate)}`,
         counselorTitle: schoolMeta.signature.counselorTitle,
         counselorName: schoolMeta.signature.counselorName,
         counselorIdLabel: schoolMeta.signature.counselorIdLabel,
@@ -550,8 +576,8 @@ export default function KasusSuratPage() {
           title: "Alur Pembinaan Kasus & Penerbitan Surat",
           steps: [
             "Gunakan tab Catat Kasus untuk merekam kronologi kejadian dan tahap pembinaan awal.",
-            "Pindah ke tab Terbitkan Surat untuk membuat Surat Panggilan Orang Tua, Perjanjian, atau SP 1–3 dengan tembusan otomatis ke Wali Kelas.",
-            "Pilih arsip surat di sebelah kanan untuk melihat pratinjau kop resmi lalu unduh PDF atau Word.",
+            "Pindah ke tab Buat Surat untuk menerbitkan Surat Panggilan Orang Tua, Perjanjian, atau SP 1–3 dengan tembusan otomatis ke Wali Kelas.",
+            "Pilih arsip surat pada bagian Arsip Surat Diterbitkan di bawah formulir untuk pratinjau kop resmi serta unduh PDF atau Word.",
           ],
         }}
       />
@@ -560,41 +586,11 @@ export default function KasusSuratPage() {
       {!loading && error && <ErrorState message={error} onRetry={loadAll} />}
 
       {!loading && !error && (
-        <div className="space-y-4">
-          {/* Switcher Tampilan Mobile (< xl) */}
-          <div className="flex gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
-            <button
-              type="button"
-              onClick={() => setMobilePane("form")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "form"
-                  ? "bg-[var(--brand-primary)] text-white"
-                  : "text-slate-600"
-              }`}
-            >
-              1. Isi Formulir
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobilePane("preview")}
-              className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold ${
-                mobilePane === "preview"
-                  ? "bg-[var(--brand-primary)] text-white"
-                  : "text-slate-600"
-              }`}
-            >
-              2. Pratinjau &amp; Cetak
-            </button>
-          </div>
-
-          <div className="grid gap-6 xl:grid-cols-12">
-            {/* Kolom Form Kasus, Surat & Rekap */}
-            <div
-              className={`min-w-0 space-y-4 xl:col-span-5 ${
-                mobilePane === "form" ? "block" : "hidden xl:block"
-              }`}
-            >
-              <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
+        <div className="space-y-6">
+          {/* Card Formulir Lebar Penuh (Atas) */}
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="grid w-full max-w-xl grid-cols-3 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
                 {(
                   [
                     { key: "catat", label: "Catat Kasus" },
@@ -606,7 +602,7 @@ export default function KasusSuratPage() {
                     key={t.key}
                     type="button"
                     onClick={() => setFormTab(t.key)}
-                    className={`min-h-[44px] rounded-xl px-2 text-xs font-bold sm:text-sm ${
+                    className={`min-h-[44px] rounded-xl px-3 text-xs font-bold sm:text-sm ${
                       formTab === t.key
                         ? "bg-[var(--brand-primary)] text-white"
                         : "text-slate-600 hover:bg-slate-50"
@@ -617,17 +613,27 @@ export default function KasusSuratPage() {
                 ))}
               </div>
 
-              {formTab === "catat" && (
-                <form
-                  onSubmit={handleCreateCase}
-                  className="min-w-0 w-full space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs"
+              {letters.length > 0 && (
+                <a
+                  href="#arsip-surat-bk"
+                  className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[var(--brand-primary)] hover:bg-blue-50"
                 >
-                  <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
-                    <ShieldAlert className="h-4 w-4 text-amber-600" />
-                    <h2 className="text-base font-bold text-slate-900">
-                      Catat Kasus Pembinaan Baru
-                    </h2>
-                  </div>
+                  Lihat Arsip &amp; Pratinjau ({letters.length}) ↓
+                </a>
+              )}
+            </div>
+
+            {formTab === "catat" && (
+              <form
+                onSubmit={handleCreateCase}
+                className="w-full space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6 shadow-xs"
+              >
+                <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+                  <ShieldAlert className="h-4 w-4 text-amber-600" />
+                  <h2 className="text-base font-bold text-slate-900">
+                    Catat Kasus Pembinaan Baru
+                  </h2>
+                </div>
 
                   <StudentPicker
                     classes={classes}
@@ -920,30 +926,31 @@ export default function KasusSuratPage() {
                   )}
                 </div>
               )}
-            </div>
+            </section>
 
-            {/* Kolom Pratinjau & Cetak Surat Resmi */}
-            <div
-              className={`min-w-0 space-y-4 xl:col-span-7 ${
-                mobilePane === "preview" ? "block" : "hidden xl:block"
-              }`}
-            >
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-xs">
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  Arsip Surat Diterbitkan ({letters.length})
-                </p>
+            {/* Bagian Bawah: Arsip Surat Diterbitkan + Pratinjau Cetak */}
+            <section id="arsip-surat-bk" className="space-y-4">
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                    Arsip Surat Diterbitkan ({letters.length})
+                  </p>
+                  <span className="text-xs text-slate-500">
+                    Klik nomor surat untuk menampilkan pratinjau cetak A4/F4 &amp; unduh Word
+                  </span>
+                </div>
                 {letters.length === 0 ? (
-                  <p className="mt-2 text-sm text-slate-500">
-                    Belum ada surat resmi diterbitkan. Gunakan tab Buat Surat untuk membuat draf siap cetak.
+                  <p className="mt-2.5 text-sm text-slate-500">
+                    Belum ada surat resmi diterbitkan. Gunakan tab Buat Surat di atas untuk membuat draf siap cetak.
                   </p>
                 ) : (
-                  <div className="mt-2.5 flex flex-wrap gap-2">
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {letters.map((l) => (
                       <button
                         key={l.id}
                         type="button"
                         onClick={() => setSelectedLetterId(l.id)}
-                        className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-all ${
+                        className={`min-h-[48px] rounded-xl border px-4 py-2.5 text-left text-sm font-semibold transition-all ${
                           selectedLetter?.id === l.id
                             ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900 shadow-xs"
                             : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
@@ -970,7 +977,9 @@ export default function KasusSuratPage() {
                   kop={schoolMeta.kop}
                   signature={schoolMeta.signature}
                   initialPaperSize={schoolMeta.printSettings.paperSize}
-                  onExportDocx={() => handleExportLetterDocx(selectedLetter)}
+                  onExportDocx={(paperSize, cityAndDate, orientation) =>
+                    handleExportLetterDocx(selectedLetter, paperSize, cityAndDate, orientation)
+                  }
                 >
                   <div className="space-y-3 text-justify text-[12px] leading-relaxed">
                     {selectedTemplate.paragraphs.map((p, idx) => (
@@ -984,7 +993,7 @@ export default function KasusSuratPage() {
                       </div>
                     ))}
 
-                    <table className="mt-2 w-full border-collapse border border-black text-left text-[11.5px]">
+                    <table className="compact-table mt-2 w-full border-collapse border border-black text-left text-[11.5px]">
                       <thead>
                         <tr className="bg-slate-100">
                           {selectedTemplate.table.headers.map((h) => (
@@ -1010,9 +1019,8 @@ export default function KasusSuratPage() {
                   </div>
                 </PaperPreview>
               )}
-            </div>
+            </section>
           </div>
-        </div>
       )}
     </div>
   );

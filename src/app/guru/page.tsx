@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import type { NetriAttendanceAlert, NetriClass, NetriSchool } from "@/contracts";
+import { cachedFetchJson, invalidateClientCache } from "@/core/offline/client-cache";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
 import { useToast } from "@/components/ui/toast-provider";
@@ -58,20 +59,23 @@ export default function GuruDashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, reqRes, imuRes, caseRes, meRes] = await Promise.all([
-        fetch("/api/v1/netri/overview"),
+      const [ovJson, reqRes, imuRes, caseRes, meJson] = await Promise.all([
+        cachedFetchJson<{ success: boolean; data: DashboardOverview; error?: { message: string } }>(
+          "/api/v1/netri/overview"
+        ),
         fetch("/api/v1/counseling/requests"),
         fetch("/api/v1/assessments/imupd"),
         fetch("/api/v1/cases"),
-        fetch("/api/v1/auth/me"),
+        cachedFetchJson<{ success: boolean; data?: { user?: { fullName?: string } } }>(
+          "/api/v1/auth/me",
+          120_000
+        ),
       ]);
 
-      const [ovJson, reqJson, imuJson, caseJson, meJson] = await Promise.all([
-        ovRes.json(),
+      const [reqJson, imuJson, caseJson] = await Promise.all([
         reqRes.json(),
         imuRes.json(),
         caseRes.json(),
-        meRes.json(),
       ]);
 
       if (!ovJson.success) throw new Error(ovJson.error?.message ?? "Gagal memuat data Netri.");
@@ -165,7 +169,10 @@ export default function GuruDashboardPage() {
         actions={
           <button
             type="button"
-            onClick={() => void loadDashboard()}
+            onClick={() => {
+              invalidateClientCache();
+              void loadDashboard();
+            }}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-2xs hover:bg-slate-50"
           >
             <RefreshCw className="h-4 w-4 text-slate-500" />

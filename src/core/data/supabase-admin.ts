@@ -7,6 +7,7 @@ import type {
   NetriStudent,
   NetriTeacher,
 } from "@/contracts";
+import { sortNetriClasses } from "@/core/domain/class-order";
 
 // Helper terpusat koneksi Supabase Server-Side untuk schema `bk` dan lookup view `v_netri_*`
 // Tidak memakai `SELECT *` dan mematikan persistSession agar hemat memori serverless Vercel
@@ -108,21 +109,22 @@ export async function listNetriClassesFromSupabase(): Promise<NetriClass[]> {
     .select(
       "id, school_id, name, grade_level, academic_year, homeroom_teacher_id, homeroom_teacher_name, student_count"
     )
-    .order("grade_level", { ascending: true })
     .order("name", { ascending: true });
 
   if (error) throw error;
 
-  return (data ?? []).map((c) => ({
-    id: c.id,
-    schoolId: c.school_id,
-    name: c.name,
-    gradeLevel: (c.grade_level as GradeLevel) ?? "VII",
-    academicYear: c.academic_year,
-    homeroomTeacherId: c.homeroom_teacher_id ?? null,
-    homeroomTeacherName: c.homeroom_teacher_name,
-    studentCount: c.student_count ?? 0,
-  }));
+  return sortNetriClasses(
+    (data ?? []).map((c) => ({
+      id: c.id,
+      schoolId: c.school_id,
+      name: c.name,
+      gradeLevel: (c.grade_level as GradeLevel) ?? "VII",
+      academicYear: c.academic_year,
+      homeroomTeacherId: c.homeroom_teacher_id ?? null,
+      homeroomTeacherName: c.homeroom_teacher_name,
+      studentCount: c.student_count ?? 0,
+    }))
+  );
 }
 
 export async function listNetriTeachersFromSupabase(): Promise<NetriTeacher[]> {

@@ -4,8 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, FileDown } from "lucide-react";
 import type { NetriClass } from "@/contracts";
 import type { ClassSociogramResult, SociogramNode } from "@/core/domain/sociometry-engine";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
@@ -40,11 +41,11 @@ export default function GuruSosiometriPage() {
     setError(null);
     try {
       const qs = classId ? `?classId=${encodeURIComponent(classId)}` : "";
-      const [resSoc, resSch] = await Promise.all([
+      const [resSoc, jsonSch] = await Promise.all([
         fetch(`/api/v1/sociometry${qs}`),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data: SchoolSettingsBundle }>("/api/v1/school"),
       ]);
-      const [jsonSoc, jsonSch] = await Promise.all([resSoc.json(), resSch.json()]);
+      const jsonSoc = await resSoc.json();
       if (!jsonSoc.success || !jsonSch.success) {
         throw new Error("Gagal memuat data sosiometri.");
       }
@@ -280,12 +281,14 @@ export default function GuruSosiometriPage() {
                       },
                       documentTitle: "KARTU INDIVIDU SOSIOMETRI PESERTA DIDIK",
                       documentSubtitle: `KELAS ${activeClass?.name ?? ""} — TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-                      paragraphs: [
+                      blocks: [
                         {
+                          type: "paragraph",
                           heading: "Identitas & Status Sosial",
                           body: `Nama: ${focusedNode.fullName} | Nomor Urut: #${focusedNode.indexNo} | Status Kategori: ${focusedNode.statusCategory}.`,
                         },
                         {
+                          type: "paragraph",
                           heading: "Analisis Pilihan Teman",
                           body: `Dipilih oleh teman: ${focusedNode.chosenCount} kali | Ditolak/dihindari: ${focusedNode.rejectedCount} kali | Teman yang dipilih: ${focusedNode.chosenPeerNames.join(", ") || "Belum memilih"}.`,
                         },
@@ -371,10 +374,15 @@ export default function GuruSosiometriPage() {
         kop={docMeta.kop}
         signature={docMeta.signature}
         initialPaperSize={docMeta.printSettings.paperSize}
-        onExportDocx={async (paperSize, cityAndDate) => {
+        onExportDocx={async (
+          paperSize,
+          cityAndDate,
+          orientation: PaperOrientation = "portrait"
+        ) => {
           await exportDocumentToDocx({
             filename: `Sosiometri_Kelas_${activeClass?.name ?? "SMP"}`,
             paperSize,
+            orientation,
             kop: {
               agencyLine1: docMeta.kop.agencyLine1,
               agencyLine2: docMeta.kop.agencyLine2,
@@ -386,23 +394,25 @@ export default function GuruSosiometriPage() {
             },
             documentTitle: `LAPORAN SOSIOMETRI KELAS ${activeClass?.name ?? ""}`,
             documentSubtitle: `TAHUN PELAJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-            paragraphs: [
+            blocks: [
               {
+                type: "paragraph",
                 heading: "Ringkasan Dinamika Kelas",
                 body: `Jumlah siswa terdaftar pada rombongan belajar ${activeClass?.name ?? ""} sebanyak ${sociogram.totalStudents} peserta didik dengan tingkat partisipasi responden saat ini ${sociogram.respondentCount} siswa.`,
               },
+              {
+                type: "table",
+                headers: ["No", "Nama Siswa", "Dipilih", "Ditolak", "Teman yang Dipilih", "Kategori Sosial"],
+                rows: positionedNodes.map((n) => [
+                  String(n.indexNo),
+                  n.fullName,
+                  String(n.chosenCount),
+                  String(n.rejectedCount),
+                  n.chosenPeerNames.join(", ") || "-",
+                  n.statusCategory,
+                ]),
+              },
             ],
-            table: {
-              headers: ["No", "Nama Siswa", "Dipilih", "Ditolak", "Teman yang Dipilih", "Kategori Sosial"],
-              rows: positionedNodes.map((n) => [
-                String(n.indexNo),
-                n.fullName,
-                String(n.chosenCount),
-                String(n.rejectedCount),
-                n.chosenPeerNames.join(", ") || "-",
-                n.statusCategory,
-              ]),
-            },
             signature: {
               ...docMeta.signature,
               cityAndDate,

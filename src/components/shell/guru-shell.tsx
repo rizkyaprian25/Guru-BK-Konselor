@@ -9,6 +9,7 @@ import {
   BookOpen,
   Building2,
   CalendarRange,
+  ChevronDown,
   Compass,
   Copy,
   ExternalLink,
@@ -30,6 +31,7 @@ import {
 } from "lucide-react";
 import { OfflineStatusBanner } from "@/components/ui/screen-states";
 import { useToast } from "@/components/ui/toast-provider";
+import { invalidateClientCache } from "@/core/offline/client-cache";
 
 interface NavItem {
   label: string;
@@ -104,7 +106,39 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [userName, setUserName] = useState("Nika Musrifah, S.Pd");
   const [userRoleLabel, setUserRoleLabel] = useState("Guru Bimbingan & Konseling");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = { Utama: true };
+    for (const g of GURU_NAV_GROUPS) {
+      if (
+        g.items.some((item) =>
+          item.href === "/guru" ? pathname === "/guru" : pathname.startsWith(item.href)
+        )
+      ) {
+        initial[g.groupLabel] = true;
+      }
+    }
+    return initial;
+  });
 
+  // Pastikan grup yang memiliki menu aktif otomatis terbuka tanpa menutup grup lain yang sudah dibuka guru
+  useEffect(() => {
+    for (const g of GURU_NAV_GROUPS) {
+      const hasActive = g.items.some((item) =>
+        item.href === "/guru" ? pathname === "/guru" : pathname.startsWith(item.href)
+      );
+      if (hasActive) {
+        setOpenGroups((prev) =>
+          prev[g.groupLabel] ? prev : { ...prev, [g.groupLabel]: true }
+        );
+      }
+    }
+  }, [pathname]);
+
+  function toggleGroup(label: string) {
+    setOpenGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+  }
+
+  // Ambil identitas user aktif satu kali saat shell Guru dimuat (tidak ulang di tiap klik rute)
   useEffect(() => {
     if (pathname === "/guru/login") return;
     fetch("/api/v1/auth/me")
@@ -120,7 +154,8 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
         }
       })
       .catch(() => {});
-  }, [pathname]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (pathname === "/guru/login") {
     return <>{children}</>;
@@ -145,6 +180,7 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
   async function handleLogout() {
     setLoggingOut(true);
     try {
+      invalidateClientCache();
       await fetch("/api/v1/auth/logout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -159,10 +195,10 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-[var(--surface-canvas)] text-[var(--text-primary)]">
-      {/* Sidebar Desktop (lg ke atas) */}
+      {/* Sidebar Desktop Sticky Full-Height agar tidak melompat saat pindah rute */}
       <aside
-        className={`hidden shrink-0 flex-col border-r border-[var(--border-subtle)] bg-white transition-all lg:flex ${
-          collapsed ? "w-[76px]" : "w-68"
+        className={`hidden shrink-0 flex-col border-r border-[var(--border-subtle)] bg-white transition-[width] duration-200 ease-out lg:sticky lg:top-0 lg:flex lg:h-screen ${
+          collapsed ? "w-[74px]" : "w-64"
         }`}
       >
         <div className="flex h-16 items-center justify-between border-b border-[var(--border-subtle)] px-3.5">
@@ -198,50 +234,77 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav
-          className="flex-1 space-y-5 overflow-y-auto px-3 py-4"
+          className="flex-1 space-y-3 overflow-y-auto px-3 py-4"
           aria-label="Navigasi Guru BK"
         >
-          {GURU_NAV_GROUPS.map((group) => (
-            <div key={group.groupLabel}>
-              {!collapsed && (
-                <div className="mb-1.5 px-2.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  {group.groupLabel}
+          {GURU_NAV_GROUPS.map((group) => {
+            const isOpen = Boolean(openGroups[group.groupLabel]);
+            return (
+              <div key={group.groupLabel}>
+                {!collapsed && (
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleGroup(group.groupLabel)}
+                    className="flex min-h-[34px] w-full items-center justify-between rounded-lg px-2.5 py-1 text-left text-xs font-bold uppercase tracking-wider text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+                  >
+                    <span className="truncate">{group.groupLabel}</span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
+                        isOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                )}
+
+                <div
+                  className={
+                    collapsed
+                      ? "block"
+                      : `grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                          isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                        }`
+                  }
+                >
+                  <div className={collapsed ? undefined : "overflow-hidden"}>
+                    <ul className={`space-y-0.5 ${!collapsed ? "pt-1" : ""}`}>
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        const active = isActive(item.href);
+                        return (
+                          <li key={item.href}>
+                            <Link
+                              href={item.href}
+                              prefetch={true}
+                              title={collapsed ? item.label : undefined}
+                              className={`relative flex min-h-[40px] items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
+                                active
+                                  ? "bg-[var(--brand-soft)] font-semibold text-[var(--brand-primary)]"
+                                  : "font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                              }`}
+                            >
+                              {active && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[var(--brand-primary)]"
+                                />
+                              )}
+                              <Icon
+                                className={`h-4 w-4 shrink-0 ${
+                                  active ? "text-[var(--brand-primary)]" : "text-slate-400"
+                                }`}
+                              />
+                              {!collapsed && <span className="truncate">{item.label}</span>}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
                 </div>
-              )}
-              <ul className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = isActive(item.href);
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        title={collapsed ? item.label : undefined}
-                        className={`relative flex min-h-[40px] items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
-                          active
-                            ? "bg-[var(--brand-soft)] font-semibold text-[var(--brand-primary)]"
-                            : "font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                        }`}
-                      >
-                        {active && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[var(--brand-primary)]"
-                          />
-                        )}
-                        <Icon
-                          className={`h-4 w-4 shrink-0 ${
-                            active ? "text-[var(--brand-primary)]" : "text-slate-400"
-                          }`}
-                        />
-                        {!collapsed && <span className="truncate">{item.label}</span>}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </nav>
 
         {/* Footer Profil Aktif Bu Nika & Tombol Keluar */}
@@ -406,36 +469,57 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto py-1">
-              {GURU_NAV_GROUPS.map((group) => (
-                <div key={group.groupLabel}>
-                  <div className="mb-1 px-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    {group.groupLabel}
+            <div className="flex-1 space-y-3 overflow-y-auto py-1">
+              {GURU_NAV_GROUPS.map((group) => {
+                const isOpen = Boolean(openGroups[group.groupLabel]);
+                return (
+                  <div key={group.groupLabel}>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleGroup(group.groupLabel)}
+                      className="flex min-h-[38px] w-full items-center justify-between rounded-lg px-2 text-left text-xs font-bold uppercase tracking-wider text-slate-500 hover:bg-slate-100"
+                    >
+                      <span>{group.groupLabel}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                          isOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                    <div
+                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                        isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <ul className="space-y-0.5 pt-1">
+                          {group.items.map((item) => {
+                            const Icon = item.icon;
+                            const active = isActive(item.href);
+                            return (
+                              <li key={item.href}>
+                                <Link
+                                  href={item.href}
+                                  onClick={() => setMobileDrawerOpen(false)}
+                                  className={`flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-sm ${
+                                    active
+                                      ? "bg-[var(--brand-soft)] font-semibold text-[var(--brand-primary)]"
+                                      : "font-medium text-slate-700 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  <Icon className="h-4 w-4 shrink-0" />
+                                  <span>{item.label}</span>
+                                </Link>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    </div>
                   </div>
-                  <ul className="space-y-0.5">
-                    {group.items.map((item) => {
-                      const Icon = item.icon;
-                      const active = isActive(item.href);
-                      return (
-                        <li key={item.href}>
-                          <Link
-                            href={item.href}
-                            onClick={() => setMobileDrawerOpen(false)}
-                            className={`flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-sm ${
-                              active
-                                ? "bg-[var(--brand-soft)] font-semibold text-[var(--brand-primary)]"
-                                : "font-medium text-slate-700 hover:bg-slate-100"
-                            }`}
-                          >
-                            <Icon className="h-4 w-4 shrink-0" />
-                            <span>{item.label}</span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="mt-3 border-t border-slate-200 pt-3">

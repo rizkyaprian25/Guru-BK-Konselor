@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Eye, FileBadge2, Search, X } from "lucide-react";
 import type { ImuPdAnalysisResult, ImuPdItem } from "@/contracts";
+import { compareClassLabels } from "@/core/domain/class-order";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
@@ -52,12 +54,14 @@ export default function GuruProfilIndividuPage() {
     setLoading(true);
     setError(null);
     try {
-      const [imuRes, schRes] = await Promise.all([
+      const [imuRes, schJson] = await Promise.all([
         fetch("/api/v1/assessments/imupd"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
+          "/api/v1/school"
+        ),
       ]);
-      const [imuJson, schJson] = await Promise.all([imuRes.json(), schRes.json()]);
-      if (!imuJson.success || !schJson.success) {
+      const imuJson = await imuRes.json();
+      if (!imuJson.success || !schJson.success || !schJson.data) {
         throw new Error("Gagal memuat profil individu IMU-PD.");
       }
       setResponses(imuJson.data.responses);
@@ -94,7 +98,9 @@ export default function GuruProfilIndividuPage() {
   }
 
   const docMeta = buildDocumentMeta(schoolBundle);
-  const availableClasses = Array.from(new Set(responses.map((r) => r.className))).sort();
+  const availableClasses = Array.from(new Set(responses.map((r) => r.className))).sort(
+    compareClassLabels
+  );
   const filteredResponses = responses.filter((r) => {
     if (classFilter && r.className !== classFilter) return false;
     if (
@@ -264,10 +270,18 @@ export default function GuruProfilIndividuPage() {
               kop={docMeta.kop}
               signature={docMeta.signature}
               initialPaperSize={docMeta.printSettings.paperSize}
-              onExportDocx={async (paperSize, cityAndDate) => {
+              onExportDocx={async (paperSize, cityAndDate, orientation) => {
+                const flaggedItems = items
+                  .filter((it) => (selectedRow.answers[String(it.itemNumber)] ?? 1) >= 3)
+                  .map((it) => [
+                    String(it.itemNumber),
+                    it.statementText,
+                    it.materiLayanan,
+                  ]);
                 await exportDocumentToDocx({
                   filename: `Profil_Individu_${selectedRow.studentName.replace(/\s+/g, "_")}`,
                   paperSize,
+                  orientation,
                   kop: {
                     agencyLine1: docMeta.kop.agencyLine1,
                     agencyLine2: docMeta.kop.agencyLine2,
@@ -279,26 +293,45 @@ export default function GuruProfilIndividuPage() {
                   },
                   documentTitle: "PROFIL INDIVIDU PESERTA DIDIK (HASIL IMU-PD)",
                   documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-                  paragraphs: [
+                  blocks: [
                     {
-                      heading: "Identitas & Prioritas Layanan",
-                      body: `Nama: ${selectedRow.studentName} | Kelas: ${selectedRow.className} | Rekomendasi: ${selectedRow.analysis.recommendedService} (${selectedRow.analysis.urgencyLabel}).`,
+                      type: "paragraph",
+                      heading: "1. Identitas & Prioritas Layanan",
+                      body: `Nama Peserta Didik: ${selectedRow.studentName} | Kelas: ${selectedRow.className} | Rekomendasi Layanan: ${selectedRow.analysis.recommendedService} (${selectedRow.analysis.urgencyLabel}).`,
                     },
                     {
-                      heading: "Catatan Tambahan / Curhatan Rahasia",
+                      type: "table",
+                      headers: ["Bidang Layanan", "Nomor Item Masalah", "Persentase"],
+                      rows: selectedRow.analysis.domainScores.map((ds) => [
+                        ds.domain.toUpperCase(),
+                        ds.flaggedItemNumbers.join(", ") || "-",
+                        `${ds.percentage}%`,
+                      ]),
+                      keepTogether: true,
+                    },
+                    ...(flaggedItems.length > 0
+                      ? [
+                          {
+                            type: "paragraph" as const,
+                            heading: "2. Rincian Pernyataan Masalah yang Dipilih",
+                            body: "",
+                          },
+                          {
+                            type: "table" as const,
+                            headers: ["No", "Pernyataan Masalah", "Materi Layanan Terkait"],
+                            rows: flaggedItems,
+                            keepTogether: flaggedItems.length <= 10,
+                          },
+                        ]
+                      : []),
+                    {
+                      type: "paragraph",
+                      heading: "3. Curhatan / Masalah Lain (Rahasia)",
                       body:
                         selectedRow.freeTextConcern ||
                         "Tidak ada catatan tambahan dari peserta didik.",
                     },
                   ],
-                  table: {
-                    headers: ["Bidang Layanan", "Nomor Item Masalah", "Persentase"],
-                    rows: selectedRow.analysis.domainScores.map((ds) => [
-                      ds.domain.toUpperCase(),
-                      ds.flaggedItemNumbers.join(", ") || "-",
-                      `${ds.percentage}%`,
-                    ]),
-                  },
                   signature: {
                     ...docMeta.signature,
                     cityAndDate,
@@ -339,7 +372,7 @@ export default function GuruProfilIndividuPage() {
                 })}
               </svg>
 
-              <table>
+              <table className="compact-table">
                 <thead>
                   <tr>
                     <th>Bidang Layanan</th>
@@ -359,7 +392,7 @@ export default function GuruProfilIndividuPage() {
               </table>
 
               <h3>2. Rincian Pernyataan Masalah yang Dipilih</h3>
-              <table>
+              <table className="compact-table">
                 <thead>
                   <tr>
                     <th>No</th>

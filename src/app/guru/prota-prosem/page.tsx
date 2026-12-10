@@ -2,14 +2,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, Plus, Save, Trash2 } from "lucide-react";
-import type { ProtaProsemEntry } from "@/contracts";
+import type { PaperSize, ProtaProsemEntry } from "@/contracts";
+import { cachedFetchJson } from "@/core/offline/client-cache";
 import {
   buildDocumentMeta,
   formatIndonesianDate,
   type SchoolSettingsBundle,
 } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import {
+  exportDocumentToDocx,
+  type PaperOrientation,
+} from "@/core/documents/docx-exporter";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast-provider";
 import {
@@ -40,14 +44,13 @@ export default function ProtaProsemPage() {
     setLoading(true);
     setError(null);
     try {
-      const [progRes, schoolRes] = await Promise.all([
+      const [progRes, schoolJson] = await Promise.all([
         fetch("/api/v1/program"),
-        fetch("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
+          "/api/v1/school"
+        ),
       ]);
-      const [progJson, schoolJson] = await Promise.all([
-        progRes.json(),
-        schoolRes.json(),
-      ]);
+      const progJson = await progRes.json();
 
       if (!progJson.success) {
         throw new Error(progJson.error?.message || "Gagal memuat PROTA/PROSEM.");
@@ -59,8 +62,8 @@ export default function ProtaProsemPage() {
         setDefaultAcademicYear(progJson.data.programBk.academicYear);
       }
 
-      if (schoolJson.success) {
-        const bundle = schoolJson.data as SchoolSettingsBundle;
+      if (schoolJson.success && schoolJson.data) {
+        const bundle = schoolJson.data;
         setSchoolMeta(buildDocumentMeta(bundle));
         if (bundle.netriSchool?.activeAcademicYear) {
           setDefaultAcademicYear(bundle.netriSchool.activeAcademicYear);
@@ -150,11 +153,16 @@ export default function ProtaProsemPage() {
     }
   }
 
-  async function handleExportDocx() {
+  async function handleExportDocx(
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation?: PaperOrientation
+  ) {
     if (!schoolMeta) return;
     await exportDocumentToDocx({
       filename: `Prota_Prosem_BK_${activeSemester}_${defaultAcademicYear.replace("/", "-")}`,
-      paperSize: schoolMeta.printSettings.paperSize,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation: orientation ?? "landscape",
       kop: {
         agencyLine1: schoolMeta.kop.agencyLine1,
         agencyLine2: schoolMeta.kop.agencyLine2,
@@ -166,29 +174,32 @@ export default function ProtaProsemPage() {
       },
       documentTitle: `PROGRAM TAHUNAN & SEMESTER (PROTA / PROSEM) BK`,
       documentSubtitle: `Semester ${activeSemester} (${currentMonths[0]}–${currentMonths[currentMonths.length - 1]}) • Tahun Pelajaran ${defaultAcademicYear}`,
-      paragraphs: [
+      blocks: [
         {
+          type: "paragraph",
           body: `Distribusi layanan bimbingan dan konseling SMP Negeri 3 Cibungbulang pada Semester ${activeSemester} dirancang berdasarkan pemetaan kebutuhan peserta didik kelas VII, VIII, dan IX serta Standar Kompetensi Kemandirian Peserta Didik (SKKPD).`,
         },
+        {
+          type: "table",
+          headers: ["No", "Kelas", "Aspek SKKPD", "Topik Layanan", "Jenis", ...currentMonths],
+          rows: visibleEntries.map((row, idx) => [
+            String(idx + 1),
+            row.gradeLevel,
+            row.developmentalAspect,
+            row.serviceTopic,
+            row.serviceType,
+            ...currentMonths.map((m) => (row.monthSchedule[m] ? "✓" : "-")),
+          ]),
+          keepTogether: false,
+        },
       ],
-      table: {
-        headers: ["No", "Kelas", "Aspek SKKPD", "Topik Layanan", "Jenis", ...currentMonths],
-        rows: visibleEntries.map((row, idx) => [
-          String(idx + 1),
-          row.gradeLevel,
-          row.developmentalAspect,
-          row.serviceTopic,
-          row.serviceType,
-          ...currentMonths.map((m) => (row.monthSchedule[m] ? "✓" : "-")),
-        ]),
-      },
       signature: {
         principalTitle: schoolMeta.signature.principalTitle,
         principalName: schoolMeta.signature.principalName,
         principalNip: schoolMeta.signature.principalNip,
-        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
-          new Date().toISOString()
-        )}`,
+        cityAndDate:
+          cityAndDate ||
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
         counselorTitle: schoolMeta.signature.counselorTitle,
         counselorName: schoolMeta.signature.counselorName,
         counselorIdLabel: schoolMeta.signature.counselorIdLabel,
@@ -287,13 +298,13 @@ export default function ProtaProsemPage() {
             />
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-xs">
-              <table className="w-full min-w-[880px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[980px] border-collapse text-left text-sm">
                 <thead className="border-b border-[var(--border-subtle)] bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-600">
                   <tr>
-                    <th className="px-3.5 py-3">Jenjang</th>
-                    <th className="px-3.5 py-3">Aspek SKKPD</th>
-                    <th className="px-3.5 py-3">Materi / Topik Layanan</th>
-                    <th className="px-3.5 py-3">Jenis Layanan</th>
+                    <th className="min-w-[130px] px-3.5 py-3">Jenjang</th>
+                    <th className="min-w-[190px] px-3.5 py-3">Aspek SKKPD</th>
+                    <th className="min-w-[200px] px-3.5 py-3">Materi / Topik Layanan</th>
+                    <th className="min-w-[160px] px-3.5 py-3">Jenis Layanan</th>
                     {currentMonths.map((m) => (
                       <th key={m} className="px-2 py-3 text-center">
                         {m}
@@ -387,6 +398,7 @@ export default function ProtaProsemPage() {
               kop={schoolMeta.kop}
               signature={schoolMeta.signature}
               initialPaperSize={schoolMeta.printSettings.paperSize}
+              initialOrientation="landscape"
               onExportDocx={handleExportDocx}
             >
               <table className="w-full border-collapse border border-black text-left text-[11px]">
