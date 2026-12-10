@@ -4,6 +4,7 @@ import type {
   CaseRecordCreate,
   CounselingRequestCreate,
   CounselingRequestStatus,
+  CounselingServiceKind,
   CounselorProfile,
   DailyJournalCreate,
   EscalationLevel,
@@ -1214,8 +1215,16 @@ export async function listCounselingRequests(): Promise<DecryptedCounselingReque
   });
 }
 
-export async function createCounselingRequest(input: CounselingRequestCreate) {
+export async function createCounselingRequest(
+  input: CounselingRequestCreate,
+  options?: {
+    initialStatus?: CounselingRequestStatus;
+    counselorReply?: string | null;
+  }
+) {
   const encKey = getRuntimeEncryptionKey();
+  const initialStatus: CounselingRequestStatus = options?.initialStatus ?? "menunggu";
+  const initialReply = options?.counselorReply ?? null;
 
   if (!isSupabaseMode()) {
     const st = getState();
@@ -1237,8 +1246,8 @@ export async function createCounselingRequest(input: CounselingRequestCreate) {
       serviceKind: input.serviceKind,
       location: input.location,
       studentNoteEnc: encryptSensitiveText(input.studentNote, encKey),
-      status: "menunggu",
-      counselorReply: null,
+      status: initialStatus,
+      counselorReply: initialReply,
       idempotencyKey: input.idempotencyKey,
       createdAt: new Date().toISOString(),
     };
@@ -1250,7 +1259,9 @@ export async function createCounselingRequest(input: CounselingRequestCreate) {
   const supabase = getBkSupabaseClient();
   const { data: existing, error: existErr } = await supabase
     .from("counseling_requests")
-    .select("id, netri_student_id, netri_class_id, requested_datetime, service_kind, location, status, created_at")
+    .select(
+      "id, netri_student_id, netri_class_id, requested_datetime, service_kind, location, status, counselor_reply, created_at"
+    )
     .eq("idempotency_key", input.idempotencyKey)
     .maybeSingle();
 
@@ -1264,6 +1275,7 @@ export async function createCounselingRequest(input: CounselingRequestCreate) {
       serviceKind: existing.service_kind,
       location: existing.location,
       status: existing.status,
+      counselorReply: existing.counselor_reply,
       createdAt: existing.created_at,
     };
   }
@@ -1279,10 +1291,13 @@ export async function createCounselingRequest(input: CounselingRequestCreate) {
       service_kind: input.serviceKind,
       location: input.location,
       student_note_enc: encryptSensitiveText(input.studentNote, encKey),
-      status: "menunggu",
+      status: initialStatus,
+      counselor_reply: initialReply,
       idempotency_key: input.idempotencyKey,
     })
-    .select("id, netri_student_id, netri_class_id, requested_datetime, service_kind, location, status, created_at")
+    .select(
+      "id, netri_student_id, netri_class_id, requested_datetime, service_kind, location, status, counselor_reply, created_at"
+    )
     .single();
 
   if (insertErr) throw insertErr;
@@ -1296,7 +1311,97 @@ export async function createCounselingRequest(input: CounselingRequestCreate) {
     serviceKind: created.service_kind,
     location: created.location,
     status: created.status,
+    counselorReply: created.counselor_reply,
     createdAt: created.created_at,
+  };
+}
+
+export interface CounselingRequestPatchInput {
+  status?: CounselingRequestStatus;
+  counselorReply?: string | null;
+  requestedDatetime?: string;
+  location?: string;
+  serviceKind?: CounselingServiceKind;
+  studentNote?: string;
+}
+
+export async function updateCounselingRequest(
+  id: string,
+  patch: CounselingRequestPatchInput
+): Promise<DecryptedCounselingRequest> {
+  const encKey = getRuntimeEncryptionKey();
+
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const target = st.counselingRequests.find((r) => r.id === id);
+    if (!target) {
+      throw new Error("Pengajuan konseling tidak ditemukan.");
+    }
+    if (patch.status !== undefined) target.status = patch.status;
+    if (patch.counselorReply !== undefined) target.counselorReply = patch.counselorReply;
+    if (patch.requestedDatetime !== undefined) target.requestedDatetime = patch.requestedDatetime;
+    if (patch.location !== undefined) target.location = patch.location;
+    if (patch.serviceKind !== undefined) target.serviceKind = patch.serviceKind;
+    if (patch.studentNote !== undefined) {
+      target.studentNoteEnc = encryptSensitiveText(patch.studentNote, encKey);
+    }
+
+    return {
+      id: target.id,
+      studentId: target.studentId,
+      studentName: target.studentName,
+      classId: target.classId,
+      className: target.className,
+      requestedDatetime: target.requestedDatetime,
+      serviceKind: target.serviceKind,
+      location: target.location,
+      studentNote: safeDecrypt(target.studentNoteEnc, encKey),
+      status: target.status,
+      counselorReply: target.counselorReply,
+      createdAt: target.createdAt,
+    };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const dbPatch: Record<string, unknown> = {};
+  if (patch.status !== undefined) dbPatch.status = patch.status;
+  if (patch.counselorReply !== undefined) dbPatch.counselor_reply = patch.counselorReply;
+  if (patch.requestedDatetime !== undefined) dbPatch.requested_datetime = patch.requestedDatetime;
+  if (patch.location !== undefined) dbPatch.location = patch.location;
+  if (patch.serviceKind !== undefined) dbPatch.service_kind = patch.serviceKind;
+  if (patch.studentNote !== undefined) {
+    dbPatch.student_note_enc = encryptSensitiveText(patch.studentNote, encKey);
+  }
+
+  const { data, error } = await supabase
+    .from("counseling_requests")
+    .update(dbPatch)
+    .eq("id", id)
+    .select(
+      "id, netri_student_id, netri_class_id, requested_datetime, service_kind, location, student_note_enc, status, counselor_reply, created_at"
+    )
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new Error("Pengajuan konseling tidak ditemukan.");
+  }
+
+  const studentsMap = await getStudentsMapByIdsFromSupabase([data.netri_student_id]);
+  const stu = studentsMap.get(data.netri_student_id);
+  return {
+    id: data.id,
+    studentId: data.netri_student_id,
+    studentName: stu?.fullName ?? `Siswa (${data.netri_student_id})`,
+    classId: data.netri_class_id,
+    className: stu?.className ?? "-",
+    requestedDatetime: data.requested_datetime,
+    serviceKind: data.service_kind as CounselingServiceKind,
+    location: data.location,
+    studentNote: safeDecrypt(data.student_note_enc, encKey),
+    status: data.status as CounselingRequestStatus,
+    counselorReply: data.counselor_reply as string | null,
+    createdAt: data.created_at,
   };
 }
 
@@ -1305,37 +1410,60 @@ export async function updateCounselingRequestStatus(
   status: CounselingRequestStatus,
   counselorReply?: string
 ) {
+  return updateCounselingRequest(id, { status, counselorReply });
+}
+
+export async function deleteCounselingRequest(
+  id: string
+): Promise<{ deleted: true; id: string }> {
   if (!isSupabaseMode()) {
     const st = getState();
-    const target = st.counselingRequests.find((r) => r.id === id);
-    if (!target) {
+    const before = st.counselingRequests.length;
+    st.counselingRequests = st.counselingRequests.filter((r) => r.id !== id);
+    if (st.counselingRequests.length === before) {
       throw new Error("Pengajuan konseling tidak ditemukan.");
     }
-    target.status = status;
-    if (counselorReply !== undefined) {
-      target.counselorReply = counselorReply;
-    }
-    return target;
+    return { deleted: true, id };
   }
 
   const supabase = getBkSupabaseClient();
-  const payload: { status: CounselingRequestStatus; counselor_reply?: string } = { status };
-  if (counselorReply !== undefined) {
-    payload.counselor_reply = counselorReply;
-  }
-
   const { data, error } = await supabase
     .from("counseling_requests")
-    .update(payload)
+    .delete()
     .eq("id", id)
-    .select("id, status, counselor_reply")
-    .single();
+    .select("id")
+    .maybeSingle();
 
   if (error) throw error;
+  if (!data) {
+    throw new Error("Pengajuan konseling tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
+}
+
+function mapDailyJournalRow(row: {
+  id: string;
+  academic_year: string;
+  semester: string;
+  activity_date: string;
+  target_subject: string;
+  service_activity: string;
+  description_text: string;
+  achieved_outcome: string;
+  idempotency_key: string;
+  created_at: string;
+}): StoredDailyJournal {
   return {
-    id: data.id,
-    status: data.status as CounselingRequestStatus,
-    counselorReply: data.counselor_reply as string | null,
+    id: row.id,
+    academicYear: row.academic_year,
+    semester: row.semester === "GENAP" ? "GENAP" : "GANJIL",
+    activityDate: row.activity_date,
+    targetSubject: row.target_subject,
+    serviceActivity: row.service_activity,
+    descriptionText: row.description_text,
+    achievedOutcome: row.achieved_outcome,
+    idempotencyKey: row.idempotency_key,
+    createdAt: row.created_at,
   };
 }
 
@@ -1357,18 +1485,7 @@ export async function listDailyJournals(): Promise<StoredDailyJournal[]> {
 
   if (error) throw error;
 
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    academicYear: row.academic_year,
-    semester: row.semester === "GENAP" ? "GENAP" : "GANJIL",
-    activityDate: row.activity_date,
-    targetSubject: row.target_subject,
-    serviceActivity: row.service_activity,
-    descriptionText: row.description_text,
-    achievedOutcome: row.achieved_outcome,
-    idempotencyKey: row.idempotency_key,
-    createdAt: row.created_at,
-  }));
+  return (data ?? []).map(mapDailyJournalRow);
 }
 
 export async function createDailyJournal(
@@ -1401,18 +1518,7 @@ export async function createDailyJournal(
 
   if (existErr) throw existErr;
   if (existing) {
-    return {
-      id: existing.id,
-      academicYear: existing.academic_year,
-      semester: existing.semester === "GENAP" ? "GENAP" : "GANJIL",
-      activityDate: existing.activity_date,
-      targetSubject: existing.target_subject,
-      serviceActivity: existing.service_activity,
-      descriptionText: existing.description_text,
-      achievedOutcome: existing.achieved_outcome,
-      idempotencyKey: existing.idempotency_key,
-      createdAt: existing.created_at,
-    };
+    return mapDailyJournalRow(existing);
   }
 
   const school = await getActiveNetriSchool();
@@ -1435,18 +1541,83 @@ export async function createDailyJournal(
     .single();
 
   if (error) throw error;
-  return {
-    id: created.id,
-    academicYear: created.academic_year,
-    semester: created.semester === "GENAP" ? "GENAP" : "GANJIL",
-    activityDate: created.activity_date,
-    targetSubject: created.target_subject,
-    serviceActivity: created.service_activity,
-    descriptionText: created.description_text,
-    achievedOutcome: created.achieved_outcome,
-    idempotencyKey: created.idempotency_key,
-    createdAt: created.created_at,
-  };
+  return mapDailyJournalRow(created);
+}
+
+export type DailyJournalPatchInput = Partial<Omit<DailyJournalCreate, "idempotencyKey">>;
+
+export async function updateDailyJournal(
+  id: string,
+  patch: DailyJournalPatchInput
+): Promise<StoredDailyJournal> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const target = st.dailyJournals.find((j) => j.id === id);
+    if (!target) {
+      throw new Error("Catatan jurnal harian tidak ditemukan.");
+    }
+    if (patch.academicYear !== undefined) target.academicYear = patch.academicYear;
+    if (patch.semester !== undefined) target.semester = patch.semester;
+    if (patch.activityDate !== undefined) target.activityDate = patch.activityDate;
+    if (patch.targetSubject !== undefined) target.targetSubject = patch.targetSubject;
+    if (patch.serviceActivity !== undefined) target.serviceActivity = patch.serviceActivity;
+    if (patch.descriptionText !== undefined) target.descriptionText = patch.descriptionText;
+    if (patch.achievedOutcome !== undefined) target.achievedOutcome = patch.achievedOutcome;
+    return target;
+  }
+
+  const supabase = getBkSupabaseClient();
+  const dbPatch: Record<string, unknown> = {};
+  if (patch.academicYear !== undefined) dbPatch.academic_year = patch.academicYear;
+  if (patch.semester !== undefined) dbPatch.semester = patch.semester;
+  if (patch.activityDate !== undefined) dbPatch.activity_date = patch.activityDate;
+  if (patch.targetSubject !== undefined) dbPatch.target_subject = patch.targetSubject;
+  if (patch.serviceActivity !== undefined) dbPatch.service_activity = patch.serviceActivity;
+  if (patch.descriptionText !== undefined) dbPatch.description_text = patch.descriptionText;
+  if (patch.achievedOutcome !== undefined) dbPatch.achieved_outcome = patch.achievedOutcome;
+
+  const { data, error } = await supabase
+    .from("daily_journals")
+    .update(dbPatch)
+    .eq("id", id)
+    .select(
+      "id, academic_year, semester, activity_date, target_subject, service_activity, description_text, achieved_outcome, idempotency_key, created_at"
+    )
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new Error("Catatan jurnal harian tidak ditemukan.");
+  }
+  return mapDailyJournalRow(data);
+}
+
+export async function deleteDailyJournal(
+  id: string
+): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const before = st.dailyJournals.length;
+    st.dailyJournals = st.dailyJournals.filter((j) => j.id !== id);
+    if (st.dailyJournals.length === before) {
+      throw new Error("Catatan jurnal harian tidak ditemukan.");
+    }
+    return { deleted: true, id };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("daily_journals")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new Error("Catatan jurnal harian tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
 }
 
 export async function listCasesAndLetters(): Promise<{

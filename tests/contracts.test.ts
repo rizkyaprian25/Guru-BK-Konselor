@@ -424,3 +424,102 @@ test("buildDocxDocument menghasilkan OOXML valid berisi keepNext, cantSplit, lan
   const idxBab2 = xmlText.indexOf("BAB II. Rasional");
   assert.ok(idxBab1 > -1 && idxBab2 > -1 && idxBab1 < idxBab2, "BAB I harus muncul sebelum BAB II");
 });
+
+test("formatJournalTargetLabel memformat sekelas & multi-siswa aman di bawah batas 180 karakter", async () => {
+  const { formatJournalTargetLabel } = await import("@/core/domain/journal-target");
+
+  assert.equal(
+    formatJournalTargetLabel({
+      mode: "whole_class",
+      className: "7A",
+      classStudentCount: 40,
+    }),
+    "Kelas 7A (40 Siswa)"
+  );
+
+  assert.equal(
+    formatJournalTargetLabel({
+      mode: "students",
+      className: "7H",
+      studentNames: ["M. HAFIZ SAPUTRA"],
+    }),
+    "M. HAFIZ SAPUTRA (Kelas 7H)"
+  );
+
+  const manyNames = Array.from({ length: 14 }, (_, i) => `Peserta Didik Panjang Nomor ${i + 1}`);
+  const formattedMany = formatJournalTargetLabel({
+    mode: "students",
+    className: "8B",
+    studentNames: manyNames,
+  });
+  assert.ok(formattedMany.length <= 180);
+  assert.ok(formattedMany.includes("siswa lain (Kelas 8B)"));
+});
+
+test("CRUD update & delete berjalan akurat untuk ajuan konseling dan jurnal harian pada store lokal", async () => {
+  const {
+    createCounselingRequest,
+    updateCounselingRequest,
+    deleteCounselingRequest,
+    listCounselingRequests,
+    createDailyJournal,
+    updateDailyJournal,
+    deleteDailyJournal,
+    listDailyJournals,
+  } = await import("@/core/data/bk-store");
+
+  const firstStudent = MOCK_NETRI_STUDENTS[0];
+  const createdReq = await createCounselingRequest(
+    {
+      studentId: firstStudent.id,
+      classId: firstStudent.classId,
+      requestedDatetime: "2026-12-15T02:00:00.000Z",
+      serviceKind: "konseling_individu",
+      location: "Ruang BK",
+      studentNote: "Ingin konsultasi pembagian waktu belajar.",
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+    },
+    { initialStatus: "diterima", counselorReply: "Jam 09.00 WIB" }
+  );
+
+  const editedReq = await updateCounselingRequest(createdReq.id, {
+    status: "selesai",
+    location: "Ruang Konseling 2",
+    counselorReply: "Sudah diberi jadwal belajar mingguan.",
+  });
+  assert.equal(editedReq.status, "selesai");
+  assert.equal(editedReq.location, "Ruang Konseling 2");
+  assert.equal(editedReq.counselorReply, "Sudah diberi jadwal belajar mingguan.");
+
+  await deleteCounselingRequest(createdReq.id);
+  const remainingReqs = await listCounselingRequests();
+  assert.equal(
+    remainingReqs.some((r) => r.id === createdReq.id),
+    false
+  );
+
+  const createdJournal = await createDailyJournal({
+    academicYear: "2026/2027",
+    semester: "GANJIL",
+    activityDate: "2026-12-15",
+    targetSubject: "Kelas 7A (40 Siswa)",
+    serviceActivity: "Bimbingan Klasikal",
+    descriptionText: "Sosialisasi pencegahan perundungan.",
+    achievedOutcome: "Siswa membuat komitmen kelas ramah.",
+    idempotencyKey: "22222222-2222-4222-8222-222222222222",
+  });
+
+  const editedJournal = await updateDailyJournal(createdJournal.id, {
+    targetSubject: "Kelas 7B (38 Siswa)",
+    achievedOutcome: "Evaluasi komitmen bersama selesai.",
+  });
+  assert.equal(editedJournal.targetSubject, "Kelas 7B (38 Siswa)");
+  assert.equal(editedJournal.achievedOutcome, "Evaluasi komitmen bersama selesai.");
+
+  await deleteDailyJournal(createdJournal.id);
+  const remainingJournals = await listDailyJournals();
+  assert.equal(
+    remainingJournals.some((j) => j.id === createdJournal.id),
+    false
+  );
+});
