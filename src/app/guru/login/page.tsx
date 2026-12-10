@@ -24,7 +24,7 @@ export default function GuruLoginPage() {
   const [dataMode, setDataMode] = useState<"mock" | "supabase" | null>(null);
 
   useEffect(() => {
-    fetch("/api/v1/auth/me")
+    fetch("/api/v1/auth/me", { cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         if (json.success) {
@@ -72,6 +72,7 @@ export default function GuruLoginPage() {
       }
 
       invalidateClientCache();
+      window.dispatchEvent(new Event("bk-auth-changed"));
       router.replace(getSafeNextPath());
       router.refresh();
     } catch {

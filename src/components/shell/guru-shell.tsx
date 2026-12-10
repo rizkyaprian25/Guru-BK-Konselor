@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Award,
   BarChart3,
@@ -104,8 +104,9 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [userName, setUserName] = useState("Nika Musrifah, S.Pd");
-  const [userRoleLabel, setUserRoleLabel] = useState("Guru Bimbingan & Konseling");
+  const [userName, setUserName] = useState("Memuat akun...");
+  const [userRoleLabel, setUserRoleLabel] = useState("Panel Guru BK");
+  const hasFetchedMeRef = useRef(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = { Utama: true };
     for (const g of GURU_NAV_GROUPS) {
@@ -138,24 +139,47 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
     setOpenGroups((prev) => ({ ...prev, [label]: !prev[label] }));
   }
 
-  // Ambil identitas user aktif satu kali saat shell Guru dimuat (tidak ulang di tiap klik rute)
+  const syncCurrentUser = useCallback(async () => {
+    try {
+      const res = await fetch("/api/v1/auth/me", { cache: "no-store" });
+      const json = await res.json();
+      if (json.success && json.data?.user) {
+        setUserName(json.data.user.fullName);
+        setUserRoleLabel(
+          json.data.user.role === "koordinator_bk"
+            ? "Koordinator / Admin"
+            : "Guru Bimbingan & Konseling"
+        );
+      } else if (json.success && json.data?.authenticated === false) {
+        setUserName("Memuat akun...");
+        setUserRoleLabel("Panel Guru BK");
+        hasFetchedMeRef.current = false;
+        router.replace("/guru/login");
+      }
+    } catch {
+      // Abaikan gangguan jaringan sementara
+    }
+  }, [router]);
+
+  // Ambil identitas user aktif saat masuk panel guru atau setelah login/ganti akun (tidak berulang saat pindah menu)
   useEffect(() => {
-    if (pathname === "/guru/login") return;
-    fetch("/api/v1/auth/me")
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.success && json.data?.user) {
-          setUserName(json.data.user.fullName);
-          setUserRoleLabel(
-            json.data.user.role === "koordinator_bk"
-              ? "Koordinator / Admin"
-              : "Guru Bimbingan & Konseling"
-          );
-        }
-      })
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (pathname === "/guru/login") {
+      hasFetchedMeRef.current = false;
+      return;
+    }
+    if (hasFetchedMeRef.current) return;
+    hasFetchedMeRef.current = true;
+    void syncCurrentUser();
+  }, [pathname, syncCurrentUser]);
+
+  useEffect(() => {
+    const onAuthChanged = () => {
+      hasFetchedMeRef.current = false;
+      void syncCurrentUser();
+    };
+    window.addEventListener("bk-auth-changed", onAuthChanged);
+    return () => window.removeEventListener("bk-auth-changed", onAuthChanged);
+  }, [syncCurrentUser]);
 
   if (pathname === "/guru/login") {
     return <>{children}</>;
@@ -181,6 +205,9 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
     setLoggingOut(true);
     try {
       invalidateClientCache();
+      hasFetchedMeRef.current = false;
+      setUserName("Memuat akun...");
+      setUserRoleLabel("Panel Guru BK");
       await fetch("/api/v1/auth/logout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -311,10 +338,10 @@ export function GuruShell({ children }: { children: React.ReactNode }) {
         <div className="space-y-2 border-t border-[var(--border-subtle)] bg-slate-50/70 p-3">
           {!collapsed && (
             <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-              <div className="truncate text-sm font-bold text-slate-900">
+              <div className="text-sm font-bold leading-snug text-slate-900 break-words">
                 {userName}
               </div>
-              <div className="truncate text-xs text-slate-500">
+              <div className="mt-0.5 truncate text-xs text-slate-500">
                 {userRoleLabel}
               </div>
             </div>
