@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+/* Lapisan 1 & 2: Token Desain Semantik (Editorial Calmness untuk Konseling Pendidikan + Dark Mode Parity) */
+:root {
+  --surface-canvas: #f4f6f5;
+  --surface-card: #ffffff;
+  --surface-muted: #e8eeec;
+  --text-primary: #0f1f1c;
+  --text-secondary: #475b56;
+  --border-subtle: #d5e0dd;
+
+  --brand-primary: #0f766e;
+  --brand-primary-hover: #0d5e58;
+  --brand-soft: #ccfbf1;
+
+  --urgency-critical: #dc2626;
+  --urgency-high: #d97706;
+  --urgency-medium: #0284c7;
+  --urgency-low: #059669;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-canvas: #0b1412;
+    --surface-card: #12201d;
+    --surface-muted: #192b27;
+    --text-primary: #ecf5f3;
+    --text-secondary: #a1b8b2;
+    --border-subtle: #243b36;
+
+    --brand-primary: #14b8a6;
+    --brand-primary-hover: #2dd4bf;
+    --brand-soft: #134e4a;
+  }
+}
+
+body {
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

@@ -1,0 +1,34 @@
+{
+  "name": "guru-bk-konselor-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aplikasi Web PWA Guru BK Konselor SMP terintegrasi School Management System Netri",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test:contracts": "tsx --test tests/contracts.test.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.4",
+    "clsx": "^2.1.1",
+    "docx": "^9.16.2",
+    "lucide-react": "^0.487.0",
+    "next": "^15.2.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwind-merge": "^3.2.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.3",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.3",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}

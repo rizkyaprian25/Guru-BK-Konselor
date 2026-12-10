@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  CaseRecordCreateSchema,
+  ImuPdSubmitSchema,
+  SchoolBkProfileSchema,
+  StudentVerifyInputSchema,
+  type LikertScore,
+} from "@/contracts";
+import { MOCK_IMUPD_SMP_ITEMS, MOCK_NETRI_STUDENTS, MOCK_SCHOOL_ID } from "@/core/data/mock-netri-seed";
+import { MockNetriAdapter } from "@/core/data/netri-adapter";
+import {
+  generateLetterNumber,
+  getEscalationLabel,
+  getNextEscalationLevel,
+} from "@/core/domain/escalation-sp";
+import { calculateImuPdProfile, determineUrgencyLevel } from "@/core/domain/imupd-scoring";
+import { SMP_DOCUMENT_CATALOG } from "@/core/domain/smp-document-catalog";
+import { scoreSupportAssessmentSmp } from "@/core/domain/smp-instruments";
+import { buildClassSociogram } from "@/core/domain/sociometry-engine";
+import { decryptSensitiveText, encryptSensitiveText } from "@/core/security/crypto";
+import { checkRateLimit, resetRateLimitForTest } from "@/core/security/rate-limit";
+
+const TEST_HEX_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+test("determineUrgencyLevel memetakan 4 skala persentase dengan tepat", () => {
+  assert.equal(determineUrgencyLevel(0).urgencyLevel, "tidak_segera");
+  assert.equal(determineUrgencyLevel(25).recommendedService, "Layanan Konsultasi");
+
+  assert.equal(determineUrgencyLevel(26).urgencyLevel, "kurang_segera");
+  assert.equal(determineUrgencyLevel(50).recommendedService, "Bimbingan Kelompok");
+
+  assert.equal(determineUrgencyLevel(51).urgencyLevel, "segera");
+  assert.equal(determineUrgencyLevel(75).recommendedService, "Konseling Kelompok");
+
+  assert.equal(determineUrgencyLevel(76).urgencyLevel, "sangat_segera");
+  assert.equal(determineUrgencyLevel(100).recommendedService, "Konseling Individu");
+});
+
+test("calculateImuPdProfile menghitung skor 4 bidang & rekomendasi layanan dengan akurat", () => {
+  const answers: Record<string, LikertScore> = {
+    "1": 4, // pribadi (masalah)
+    "2": 3, // pribadi (masalah)
+    "3": 4, // sosial (masalah)
+    "4": 2, // sosial (bukan masalah)
+    "5": 3, // belajar (masalah)
+    "6": 1, // belajar
+    "7": 4, // karir (masalah)
+    "8": 4, // karir (masalah)
+  };
+  // Total item masalah = 6 dari 8 => 75% => Segera (Konseling Kelompok)
+  const result = calculateImuPdProfile(MOCK_IMUPD_SMP_ITEMS, answers);
+
+  assert.equal(result.totalFlaggedCount, 6);
+  assert.equal(result.totalItemsCount, 8);
+  assert.equal(result.overallPercentage, 75);
+  assert.equal(result.urgencyLevel, "segera");
+  assert.equal(result.recommendedService, "Konseling Kelompok");
+
+  const pribadi = result.domainScores.find((d) => d.domain === "pribadi");
+  assert.equal(pribadi?.percentage, 100);
+  assert.deepEqual(pribadi?.flaggedItemNumbers, [1, 2]);
+});
+
+test("Eskalasi pembinaan non-poin dan penomoran surat SP/Panggilan Ortu", () => {
+  assert.equal(getNextEscalationLevel("pembinaan_lisan"), "surat_perjanjian");
+  assert.equal(getNextEscalationLevel("surat_perjanjian"), "sp1");
+  assert.equal(getNextEscalationLevel("sp1"), "sp2");
+  assert.equal(getNextEscalationLevel("sp2"), "sp3");
+  assert.equal(getNextEscalationLevel("sp3"), "sp3");
+  assert.equal(getEscalationLabel("sp1"), "Surat Peringatan 1 (SP 1)");
+
+  assert.equal(
+    generateLetterNumber("sp1", 4, "2026-08-19"),
+    "004/SP1-BK/VIII/2026"
+  );
+  assert.equal(
+    generateLetterNumber("panggilan_ortu", 12, "2026-12-01"),
+    "012/PGL-BK/XII/2026"
+  );
+});
+
+test("Enkripsi AES-256-GCM melakukan round-trip teks rahasia & menolak ciphertext yang diubah", () => {
+  const secretNote = "Ananda menceritakan tekanan keluarga di rumah dan butuh konseling lanjutan.";
+  const cipher = encryptSensitiveText(secretNote, TEST_HEX_KEY);
+
+  assert.notEqual(cipher, secretNote);
+  assert.equal(decryptSensitiveText(cipher, TEST_HEX_KEY), secretNote);
+
+  const tampered = cipher.slice(0, -4) + "AAAA";
+  assert.throws(() => decryptSensitiveText(tampered, TEST_HEX_KEY));
+});
+
+test("Validasi skema Zod menolak logo kop melebihi 80KB dan menerima payload valid", () => {
+  const validVerify = StudentVerifyInputSchema.safeParse({
+    nisn: "0131234501",
+    tanggalLahir: "2013-05-14",
+  });
+  assert.equal(validVerify.success, true);
+
+  const badVerify = StudentVerifyInputSchema.safeParse({
+    nisn: "abc",
+    tanggalLahir: "14-05-2013",
+  });
+  assert.equal(badVerify.success, false);
+
+  const oversizedLogo = "data:image/webp;base64," + "A".repeat(120000);
+  const badLogoSchool = SchoolBkProfileSchema.safeParse({
+    netriSchoolId: MOCK_SCHOOL_ID,
+    agencyHeaderLine1: "PEMKAB MUARO JAMBI",
+    agencyHeaderLine2: "DINAS PENDIDIKAN",
+    principalTitleLabel: "Kepala Sekolah",
+    agencyLogoDataUri: oversizedLogo,
+    schoolLogoDataUri: null,
+    printSettings: {
+      paperSize: "F4",
+      tableCellPaddingPx: 8,
+      lineHeight: 1.4,
+      hideWatermark: true,
+    },
+  });
+  assert.equal(badLogoSchool.success, false);
+
+  const validCase = CaseRecordCreateSchema.safeParse({
+    studentId: "44444444-4444-4444-8444-444444444401",
+    classId: "22222222-2222-4222-8222-222222222207",
+    incidentDate: "2026-08-20",
+    caseCategory: "Kedisiplinan Kehadiran",
+    chronology: "Terlambat dan alfa berulang tanpa keterangan orang tua.",
+    escalationLevel: "pembinaan_lisan",
+    idempotencyKey: "66666666-6666-4666-8666-666666666601",
+  });
+  assert.equal(validCase.success, true);
+
+  const validImuSubmit = ImuPdSubmitSchema.safeParse({
+    studentId: "44444444-4444-4444-8444-444444444401",
+    classId: "22222222-2222-4222-8222-222222222207",
+    instrumentId: "33333333-3333-4333-8333-333333333307",
+    academicYear: "2026/2027",
+    answers: { "1": 4, "2": 2 },
+    idempotencyKey: "77777777-7777-4777-8777-777777777701",
+  });
+  assert.equal(validImuSubmit.success, true);
+});
+
+test("MockNetriAdapter memverifikasi siswa via NISN+Tgl Lahir dan mengembalikan Radar Deteksi Dini", async () => {
+  const adapter = new MockNetriAdapter();
+  const overview = await adapter.getSchoolOverview();
+
+  assert.equal(overview.school.level, "SMP");
+  assert.equal(overview.classes.length, 3);
+  assert.ok(overview.attendanceAlerts.some((a) => a.alfaCount >= 3));
+
+  const okSession = await adapter.verifyStudentCredentials("0131234501", "2013-05-14");
+  assert.ok(okSession);
+  assert.equal(okSession.fullName, "Aulia Pratama");
+  assert.equal(okSession.nisnMasked, "******4501");
+
+  const wrongDob = await adapter.verifyStudentCredentials("0131234501", "2013-01-01");
+  assert.equal(wrongDob, null);
+});
+
+test("Rate limiter memblokir percobaan berlebih dalam jendela waktu", () => {
+  resetRateLimitForTest("test-ip");
+  for (let i = 0; i < 3; i++) {
+    assert.equal(checkRateLimit("test-ip", 3, 60_000, 1000 + i).allowed, true);
+  }
+  const blocked = checkRateLimit("test-ip", 3, 60_000, 1005);
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSeconds >= 1);
+});
+
+test("Instrumen SMP (RIASEC SMA/SMK/MA, VAK, Kecerdasan Majemuk, Kepribadian) menghasilkan pemetaan tepat", () => {
+  const riasec = scoreSupportAssessmentSmp("riasec", {
+    "1": 4, "2": 4, "3": 3, "4": 3, "5": 1, "6": 1,
+    "7": 1, "8": 1, "9": 1, "10": 1, "11": 1, "12": 1,
+  });
+  assert.equal(riasec.dominantCode, "RI");
+  assert.ok(riasec.smpRecommendation.includes("SMK"));
+
+  const vak = scoreSupportAssessmentSmp("vak", {
+    "1": 4, "2": 4, "3": 4, "4": 4,
+    "5": 1, "6": 1, "7": 1, "8": 1,
+    "9": 2, "10": 2, "11": 2, "12": 2,
+  });
+  assert.equal(vak.dominantCode, "V");
+
+  const mi = scoreSupportAssessmentSmp("multiple_intelligence", {
+    "1": 4, "2": 4, "3": 2, "4": 1, "5": 1, "6": 4, "7": 2, "8": 1,
+  });
+  assert.ok(mi.smpRecommendation.includes("Ekstrakurikuler SMP"));
+
+  const pers = scoreSupportAssessmentSmp("personality", {
+    "1": 1, "2": 1, "3": 4, "4": 4, "5": 2, "6": 1, "7": 2, "8": 2,
+  });
+  assert.equal(pers.dominantCode, "Koleris");
+});
+
+test("buildClassSociogram mendeteksi pasangan timbal-balik dan siswa terisolir", () => {
+  const classStudents = MOCK_NETRI_STUDENTS.slice(0, 3);
+  const socio = buildClassSociogram(classStudents[0].classId, classStudents, [
+    {
+      studentId: classStudents[0].id,
+      positivePeerIds: [classStudents[1].id],
+      negativePeerIds: [],
+      submittedAt: "2026-08-20T09:00:00.000Z",
+    },
+    {
+      studentId: classStudents[1].id,
+      positivePeerIds: [classStudents[0].id],
+      negativePeerIds: [classStudents[2].id],
+      submittedAt: "2026-08-20T09:05:00.000Z",
+    },
+  ]);
+
+  assert.equal(socio.nodes.length, 3);
+  assert.ok(socio.edges.some((e) => e.isMutual));
+  assert.equal(socio.isolateAlerts.length, 1);
+  assert.equal(socio.isolateAlerts[0].studentId, classStudents[2].id);
+});
+
+test("Katalog Pusat Dokumen SMP memiliki seluruh 28 modul lengkap dengan slug unik", () => {
+  assert.equal(SMP_DOCUMENT_CATALOG.length, 28);
+  const slugs = new Set(SMP_DOCUMENT_CATALOG.map((m) => m.slug));
+  assert.equal(slugs.size, 28);
+});
+
+
+test("signSessionToken & verifySessionToken memvalidasi cookie HMAC-SHA256 dan menolak manipulasi/kedaluwarsa", async () => {
+  const { signSessionToken, verifySessionToken } = await import(
+    "@/core/security/session"
+  );
+
+  const validToken = await signSessionToken({
+    kind: "guru" as const,
+    sub: "auth-uuid-1",
+    email: "guru@smpn3cibungbulang.sch.id",
+    fullName: "Guru BK SMPN 3",
+    role: "guru_bk" as const,
+    schoolId: "default",
+    counselorId: "60000000-0000-4000-8000-000000000001",
+    exp: Date.now() + 60_000,
+  });
+
+  const verified = await verifySessionToken<{ kind: string; schoolId: string; exp: number }>(
+    validToken
+  );
+  assert.ok(verified);
+  assert.equal(verified.kind, "guru");
+  assert.equal(verified.schoolId, "default");
+
+  const tamperedToken = validToken.slice(0, -3) + "XYZ";
+  assert.equal(await verifySessionToken(tamperedToken), null);
+
+  const expiredToken = await signSessionToken({
+    kind: "siswa" as const,
+    studentId: "stu-01",
+    exp: Date.now() - 1000,
+  });
+  assert.equal(await verifySessionToken(expiredToken), null);
+});
+
+test("NetriStudentSchema menerima ID bertipe TEXT asli Netri SMS & birthDate nullable", async () => {
+  const { NetriStudentSchema } = await import("@/contracts");
+  const parsed = NetriStudentSchema.safeParse({
+    id: "stu-7a-001",
+    schoolId: "default",
+    classId: "class-7a",
+    className: "7A",
+    gradeLevel: "VII",
+    nis: "262707001",
+    nisn: "262707001",
+    fullName: "Ahmad Fauzan",
+    gender: "L",
+    birthDate: null,
+    birthPlace: null,
+    religion: null,
+    address: null,
+    parentName: null,
+    parentPhone: "081234567890",
+    photoUrl: null,
+    isActive: true,
+  });
+  assert.equal(parsed.success, true);
+});

@@ -1,0 +1,228 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Copy, Check, ExternalLink } from "lucide-react";
+import type { EvaluationRole } from "@/contracts";
+import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import { PaperPreview } from "@/components/documents/paper-preview";
+import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+
+interface EvaluationItem {
+  id: string;
+  role: EvaluationRole;
+  respondentLabel: string;
+  averageScore: number;
+  commentText: string;
+  submittedAt: string;
+}
+
+interface RoleSummary {
+  role: EvaluationRole;
+  respondentCount: number;
+  averageScore: number;
+  percentage: number;
+}
+
+const ROLE_LABELS: Record<EvaluationRole, string> = {
+  siswa: "Peserta Didik SMP",
+  orang_tua: "Orang Tua / Wali Murid",
+  kepala_guru: "Kepala Sekolah & Guru Mapel",
+};
+
+// Halaman Rekap Penilaian Multi-Peran Pelayanan BK + Salin Tautan Angket
+export default function GuruPenilaianPage() {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [items, setItems] = useState<EvaluationItem[]>([]);
+  const [summaries, setSummaries] = useState<RoleSummary[]>([]);
+  const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
+  const [copiedRole, setCopiedRole] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [resEv, resSch] = await Promise.all([
+        fetch("/api/v1/evaluations"),
+        fetch("/api/v1/school"),
+      ]);
+      const [jsonEv, jsonSch] = await Promise.all([resEv.json(), resSch.json()]);
+      if (!jsonEv.success || !jsonSch.success) {
+        throw new Error("Gagal memuat rekap penilaian pelayanan BK.");
+      }
+      setItems(jsonEv.data.items);
+      setSummaries(jsonEv.data.summaryByRole);
+      setSchoolBundle(jsonSch.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memuat data.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  async function copyRoleLink(role: EvaluationRole) {
+    const url = `${window.location.origin}/form-penilaian?peran=${role}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedRole(role);
+    setTimeout(() => setCopiedRole(null), 2000);
+  }
+
+  if (loading) return <LoadingSkeleton rows={3} />;
+  if (error || !schoolBundle) {
+    return (
+      <ErrorState
+        message={error ?? "Data penilaian tidak tersedia."}
+        onRetry={() => void loadData()}
+      />
+    );
+  }
+
+  const docMeta = buildDocumentMeta(schoolBundle);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Penilaian Pelayanan BK Multi-Peran</h1>
+        <p className="text-sm text-[var(--text-secondary)]">
+          Bagikan tautan angket kepada siswa, orang tua, serta Kepala Sekolah / Guru Mapel untuk
+          mendukung bukti kinerja PKG &amp; Akreditasi SMP.
+        </p>
+      </div>
+
+      {/* Kartu Tautan & Ringkasan 3 Peran */}
+      <section className="grid gap-4 md:grid-cols-3">
+        {summaries.map((sum) => (
+          <article
+            key={sum.role}
+            className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5"
+          >
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                {ROLE_LABELS[sum.role]}
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-3xl font-bold tabular-nums">{sum.percentage}%</span>
+                <span className="text-xs text-[var(--text-secondary)]">
+                  (Skor {sum.averageScore}/4 • {sum.respondentCount} responden)
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void copyRoleLink(sum.role)}
+                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3 text-xs font-semibold text-white"
+              >
+                {copiedRole === sum.role ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" /> Tersalin
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" /> Salin Link Angket
+                  </>
+                )}
+              </button>
+              <a
+                href={`/form-penilaian?peran=${sum.role}`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Buka form ${ROLE_LABELS[sum.role]}`}
+                className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-[var(--border-subtle)] px-2.5 text-xs hover:bg-[var(--surface-muted)]"
+              >
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            </div>
+          </article>
+        ))}
+      </section>
+
+      <PaperPreview
+        title="LAPORAN EVALUASI KEPUASAN PELAYANAN BIMBINGAN DAN KONSELING"
+        subtitle={`TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`}
+        kop={docMeta.kop}
+        signature={docMeta.signature}
+        initialPaperSize={docMeta.printSettings.paperSize}
+        onExportDocx={async (paperSize, cityAndDate) => {
+          await exportDocumentToDocx({
+            filename: "Laporan_Penilaian_Layanan_BK_SMP",
+            paperSize,
+            kop: {
+              agencyLine1: docMeta.kop.agencyLine1,
+              agencyLine2: docMeta.kop.agencyLine2,
+              schoolName: docMeta.kop.schoolName,
+              schoolAddress: docMeta.kop.addressLine,
+              schoolContact: docMeta.kop.contactLine,
+            },
+            documentTitle: "LAPORAN EVALUASI KEPUASAN PELAYANAN BK",
+            documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
+            paragraphs: [],
+            table: {
+              headers: ["Peran Penilai", "Responden", "Skor Rata-rata (1-4)", "Komentar / Masukan"],
+              rows: items.map((it) => [
+                ROLE_LABELS[it.role],
+                it.respondentLabel,
+                String(it.averageScore),
+                it.commentText || "-",
+              ]),
+            },
+            signature: {
+              ...docMeta.signature,
+              cityAndDate,
+            },
+          });
+        }}
+      >
+        <h3>1. Ringkasan Kepuasan Per Peran</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Peran Penilai</th>
+              <th>Jumlah Responden</th>
+              <th>Rata-rata Skor (Maks 4,00)</th>
+              <th>Persentase Kepuasan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {summaries.map((s) => (
+              <tr key={s.role}>
+                <td>{ROLE_LABELS[s.role]}</td>
+                <td>{s.respondentCount}</td>
+                <td>{s.averageScore}</td>
+                <td>{s.percentage}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <h3>2. Masukan &amp; Saran Responden</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Peran</th>
+              <th>Responden</th>
+              <th>Skor</th>
+              <th>Saran / Apresiasi</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it) => (
+              <tr key={it.id}>
+                <td>{ROLE_LABELS[it.role]}</td>
+                <td>{it.respondentLabel}</td>
+                <td>{it.averageScore}</td>
+                <td>{it.commentText || "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </PaperPreview>
+    </div>
+  );
+}

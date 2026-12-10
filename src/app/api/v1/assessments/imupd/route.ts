@@ -1,0 +1,84 @@
+import { NextRequest } from "next/server";
+import { z } from "zod";
+import { BkDomainSchema, ImuPdSubmitSchema } from "@/contracts";
+import {
+  requireGuruSession,
+  requireSiswaOrGuruSession,
+} from "@/core/api/auth-guard";
+import { apiSuccess, handleRouteError } from "@/core/api/response";
+import {
+  getImuPdDataset,
+  submitImuPdResponse,
+  upsertImuPdItem,
+} from "@/core/data/bk-store";
+
+const ItemUpsertSchema = z.object({
+  id: z.string().uuid().optional(),
+  itemNumber: z.number().int().min(1).max(200),
+  domain: BkDomainSchema,
+  statementText: z.string().trim().min(5).max(500),
+  alurCapaian: z.string().trim().max(400),
+  materiLayanan: z.string().trim().max(200),
+  isActive: z.boolean().default(true),
+});
+
+export async function GET(request: NextRequest) {
+  try {
+    const auth = await requireSiswaOrGuruSession(request);
+    if (auth.response) return auth.response;
+
+    const dataset = await getImuPdDataset();
+
+    // Siswa hanya menerima daftar item angket tanpa membuka data/curhat teman sekelas
+    if (auth.actor === "siswa") {
+      return apiSuccess({
+        items: dataset.items,
+        responses: [],
+        classProfiles: [],
+      });
+    }
+
+    return apiSuccess(dataset);
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+// Menyimpan jawaban IMU-PD siswa (mendukung idempotencyKey sinkronisasi offline)
+export async function POST(request: NextRequest) {
+  try {
+    const body: unknown = await request.json();
+    const parsed = ImuPdSubmitSchema.parse(body);
+
+    const auth = await requireSiswaOrGuruSession(request, parsed.studentId);
+    if (auth.response) return auth.response;
+
+    const saved = await submitImuPdResponse(parsed);
+
+    return apiSuccess(
+      {
+        id: saved.id,
+        analysis: saved.analysis,
+        submittedAt: saved.submittedAt,
+      },
+      201
+    );
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+// Menambah atau memperbarui butir soal IMU-PD oleh Guru BK
+export async function PATCH(request: NextRequest) {
+  try {
+    const auth = await requireGuruSession(request);
+    if (auth.response) return auth.response;
+
+    const body: unknown = await request.json();
+    const parsed = ItemUpsertSchema.parse(body);
+    const item = await upsertImuPdItem(parsed);
+    return apiSuccess(item);
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
