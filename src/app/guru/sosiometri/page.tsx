@@ -7,29 +7,33 @@ import type { ClassSociogramResult, SociogramNode } from "@/core/domain/sociomet
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
+import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
 function getStatusBadgeClass(status: SociogramNode["statusCategory"]): string {
   switch (status) {
     case "Populer / Bintang":
-      return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+      return "border border-emerald-200 bg-emerald-50 text-emerald-800";
     case "Terisolir / Perlu Pendampingan":
-      return "bg-red-500/15 text-red-700 dark:text-red-300";
+      return "border border-rose-200 bg-rose-50 text-rose-800";
     case "Kontroversial":
-      return "bg-amber-500/15 text-amber-700 dark:text-amber-300";
+      return "border border-amber-200 bg-amber-50 text-amber-800";
     default:
-      return "bg-[var(--surface-muted)] text-[var(--text-secondary)]";
+      return "border border-slate-200 bg-slate-100 text-slate-700";
   }
 }
 
-// Halaman Sosiometri & Sosiogram SVG Interaktif Murni (0 library berat) + Kartu Individu
+// Halaman Sosiometri & Sosiogram SVG Skala Penuh (Mendukung 40+ Siswa Per Kelas tanpa Tumpukan Teks)
 export default function GuruSosiometriPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [classes, setClasses] = useState<NetriClass[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string>("");
   const [sociogram, setSociogram] = useState<ClassSociogramResult | null>(null);
   const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
+  const [focusedStudentId, setFocusedStudentId] = useState<string | null>(null);
 
   const loadData = useCallback(async (classId?: string) => {
     setLoading(true);
@@ -48,6 +52,7 @@ export default function GuruSosiometriPage() {
       setSelectedClassId(jsonSoc.data.selectedClass.id);
       setSociogram(jsonSoc.data.sociogram);
       setSchoolBundle(jsonSch.data);
+      setFocusedStudentId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat data.");
     } finally {
@@ -70,161 +75,245 @@ export default function GuruSosiometriPage() {
   }
 
   const activeClass = classes.find((c) => c.id === selectedClassId);
-  const nodeMap = new Map(sociogram.nodes.map((n) => [n.studentId, n]));
   const docMeta = buildDocumentMeta(schoolBundle);
+
+  // Hitung ulang koordinat SVG lapang (760x760) agar kelas berisi 40 siswa tetap terbaca rapi
+  const svgSize = 760;
+  const center = svgSize / 2;
+  const ringRadius = sociogram.nodes.length > 20 ? 310 : 240;
+  const nodeRadius = sociogram.nodes.length > 20 ? 15 : 22;
+
+  const positionedNodes = sociogram.nodes.map((node, index) => {
+    const count = Math.max(1, sociogram.nodes.length);
+    const angle = (2 * Math.PI * index) / count - Math.PI / 2;
+    return {
+      ...node,
+      indexNo: index + 1,
+      px: Math.round(center + ringRadius * Math.cos(angle)),
+      py: Math.round(center + ringRadius * Math.sin(angle)),
+    };
+  });
+
+  const posMap = new Map(positionedNodes.map((n) => [n.studentId, n]));
+  const focusedNode = positionedNodes.find((n) => n.studentId === focusedStudentId) ?? null;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Sosiometri &amp; Sosiogram Kelas SMP</h1>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Pemetaan dinamika pertemanan, deteksi siswa terisolir, serta kartu individu
-            sosiometri.
-          </p>
-        </div>
-
-        <select
-          value={selectedClassId}
-          onChange={(e) => void loadData(e.target.value)}
-          className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-sm font-semibold"
-        >
-          {classes.map((cls) => (
-            <option key={cls.id} value={cls.id}>
-              Kelas {cls.name}
-            </option>
-          ))}
-        </select>
-      </div>
+      <PageHeader
+        title="Sosiometri & Sosiogram Kelas SMP"
+        description="Pemetaan dinamika relasi pertemanan kelas, deteksi siswa terisolir, serta ekspor matriks sosiometri resmi."
+        actions={
+          <select
+            aria-label="Pilih Kelas Sosiometri"
+            value={selectedClassId}
+            onChange={(e) => void loadData(e.target.value)}
+            className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[var(--brand-primary)]"
+          >
+            {classes.map((cls) => (
+              <option key={cls.id} value={cls.id}>
+                Kelas {cls.name} ({cls.studentCount} siswa)
+              </option>
+            ))}
+          </select>
+        }
+      />
 
       {sociogram.isolateAlerts.length > 0 && (
-        <div className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <div>
-            <strong>Deteksi Siswa Terisolir di Kelas {activeClass?.name}:</strong>{" "}
-            {sociogram.isolateAlerts.map((a) => a.fullName).join(", ")} — disarankan
-            pendampingan integrasi sosial / konseling kelompok.
+            <strong>Catatan Pendampingan Sosial ({activeClass?.name}):</strong>{" "}
+            {sociogram.isolateAlerts.length} siswa tercatat belum menerima pilihan teman (
+            {sociogram.isolateAlerts
+              .slice(0, 6)
+              .map((a) => a.fullName)
+              .join(", ")}
+            {sociogram.isolateAlerts.length > 6 ? `, +${sociogram.isolateAlerts.length - 6} lainnya` : ""}
+            ).
           </div>
         </div>
       )}
 
-      {/* Sosiogram SVG Murni + Tabel Status Sosial */}
       <div className="grid gap-6 lg:grid-cols-12">
-        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 lg:col-span-6">
+        {/* Kanvas Sosiogram SVG */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-6">
           <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="font-bold">Sosiogram Interaksi Kelas {activeClass?.name}</span>
-            <span className="text-[var(--text-secondary)]">
+            <span className="font-bold text-slate-900">
+              Sosiogram Kelas {activeClass?.name}
+            </span>
+            <span className="font-medium text-slate-500">
               Responden: {sociogram.respondentCount}/{sociogram.totalStudents} siswa
             </span>
           </div>
-          <div className="mb-3 flex flex-wrap gap-3 text-[11px] text-[var(--text-secondary)]">
-            <span>● Garis Hijau Tebal: Pilihan Timbal Balik</span>
-            <span>● Garis Teal: Pilihan Teman</span>
-            <span>● Garis Merah Putus: Penolakan</span>
+          <div className="mb-3 flex flex-wrap gap-3 text-[11px] text-slate-600">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-emerald-600" /> Timbal Balik
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-blue-700" /> Pilihan Teman
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-rose-600" /> Dihindari
+            </span>
+            <span className="text-slate-400">• Klik nomor siswa untuk sorot relasi</span>
           </div>
 
           <svg
-            viewBox="0 0 560 400"
-            className="h-auto w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+            viewBox={`0 0 ${svgSize} ${svgSize}`}
+            className="h-auto w-full rounded-xl border border-slate-200 bg-slate-50"
             role="img"
             aria-label={`Diagram sosiogram kelas ${activeClass?.name ?? ""}`}
           >
             <defs>
-              <marker id="arrow-pos" markerWidth="8" markerHeight="8" refX="18" refY="3" orient="auto">
-                <path d="M0,0 L0,6 L8,3 z" fill="#0f766e" />
+              <marker id="arrow-pos" markerWidth="8" markerHeight="8" refX="16" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L8,3 z" fill="#1e40af" />
               </marker>
-              <marker id="arrow-neg" markerWidth="8" markerHeight="8" refX="18" refY="3" orient="auto">
+              <marker id="arrow-neg" markerWidth="8" markerHeight="8" refX="16" refY="3" orient="auto">
                 <path d="M0,0 L0,6 L8,3 z" fill="#dc2626" />
               </marker>
             </defs>
 
             {sociogram.edges.map((edge, idx) => {
-              const from = nodeMap.get(edge.fromId);
-              const to = nodeMap.get(edge.toId);
+              const from = posMap.get(edge.fromId);
+              const to = posMap.get(edge.toId);
               if (!from || !to) return null;
 
+              const isRelated =
+                !focusedStudentId ||
+                edge.fromId === focusedStudentId ||
+                edge.toId === focusedStudentId;
               const isNeg = edge.kind === "negative";
+
               return (
                 <line
                   key={`${edge.fromId}-${edge.toId}-${idx}`}
-                  x1={from.x}
-                  y1={from.y}
-                  x2={to.x}
-                  y2={to.y}
-                  stroke={isNeg ? "#dc2626" : edge.isMutual ? "#059669" : "#0f766e"}
-                  strokeWidth={edge.isMutual ? 2.8 : 1.6}
+                  x1={from.px}
+                  y1={from.py}
+                  x2={to.px}
+                  y2={to.py}
+                  stroke={isNeg ? "#dc2626" : edge.isMutual ? "#059669" : "#1e40af"}
+                  strokeWidth={edge.isMutual ? 2.6 : 1.5}
                   strokeDasharray={isNeg ? "5,4" : undefined}
                   markerEnd={isNeg ? "url(#arrow-neg)" : "url(#arrow-pos)"}
-                  opacity={0.8}
+                  opacity={isRelated ? 0.88 : 0.14}
                 />
               );
             })}
 
-            {sociogram.nodes.map((node) => {
+            {positionedNodes.map((node) => {
               const isIsolate = node.statusCategory === "Terisolir / Perlu Pendampingan";
               const isPop = node.statusCategory === "Populer / Bintang";
+              const isSelected = focusedStudentId === node.studentId;
+
               return (
-                <g key={node.studentId} transform={`translate(${node.x}, ${node.y})`}>
+                <g
+                  key={node.studentId}
+                  transform={`translate(${node.px}, ${node.py})`}
+                  onClick={() =>
+                    setFocusedStudentId((prev) =>
+                      prev === node.studentId ? null : node.studentId
+                    )
+                  }
+                  style={{ cursor: "pointer" }}
+                >
                   <circle
-                    r={24}
-                    fill={isIsolate ? "#fef2f2" : isPop ? "#ccfbf1" : "#ffffff"}
-                    stroke={isIsolate ? "#dc2626" : "#0f766e"}
-                    strokeWidth={2.2}
+                    r={isSelected ? nodeRadius + 3 : nodeRadius}
+                    fill={
+                      isSelected
+                        ? "#1e40af"
+                        : isIsolate
+                          ? "#fef2f2"
+                          : isPop
+                            ? "#dcfce7"
+                            : "#ffffff"
+                    }
+                    stroke={isIsolate ? "#dc2626" : isPop ? "#059669" : "#1e40af"}
+                    strokeWidth={isSelected ? 3 : 1.8}
                   />
                   <text
                     textAnchor="middle"
-                    dy="3"
-                    fontSize="11"
+                    dy="4"
+                    fontSize={positionedNodes.length > 20 ? "11" : "12"}
                     fontWeight="700"
-                    fill="#0f1f1c"
+                    fill={isSelected ? "#ffffff" : "#0f172a"}
                   >
-                    {node.shortName}
-                  </text>
-                  <text textAnchor="middle" dy="38" fontSize="10" fill="#475b56">
-                    +{node.chosenCount} / -{node.rejectedCount}
+                    {positionedNodes.length > 16 ? String(node.indexNo) : node.shortName}
                   </text>
                 </g>
               );
             })}
           </svg>
+
+          {focusedNode && (
+            <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-slate-800">
+              <div className="font-bold text-slate-900">
+                #{focusedNode.indexNo} {focusedNode.fullName}
+              </div>
+              <div className="mt-1">
+                Dipilih: <strong>{focusedNode.chosenCount}x</strong> • Ditolak:{" "}
+                <strong>{focusedNode.rejectedCount}x</strong> • Status:{" "}
+                <strong>{focusedNode.statusCategory}</strong>
+              </div>
+              <div className="mt-0.5 text-slate-600">
+                Memilih teman: {focusedNode.chosenPeerNames.join(", ") || "Belum memilih"}
+              </div>
+            </div>
+          )}
         </section>
 
-        <section className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 lg:col-span-6">
-          <h2 className="mb-3 text-sm font-bold">Matriks Status Sosial Siswa</h2>
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[var(--border-subtle)] uppercase text-[var(--text-secondary)]">
-                <th className="py-2 pr-2">Nama Siswa</th>
-                <th className="py-2 pr-2 text-center">Dipilih</th>
-                <th className="py-2 pr-2 text-center">Ditolak</th>
-                <th className="py-2">Kategori Sosial</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {sociogram.nodes.map((n) => (
-                <tr key={n.studentId}>
-                  <td className="py-2.5 pr-2 font-semibold">{n.fullName}</td>
-                  <td className="py-2.5 pr-2 text-center font-bold tabular-nums">{n.chosenCount}</td>
-                  <td className="py-2.5 pr-2 text-center tabular-nums">{n.rejectedCount}</td>
-                  <td className="py-2.5">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${getStatusBadgeClass(
-                        n.statusCategory
-                      )}`}
-                    >
-                      {n.statusCategory}
-                    </span>
-                  </td>
+        {/* Tabel Status Sosial */}
+        <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-6">
+          <h2 className="mb-3 text-sm font-bold text-slate-900">
+            Matriks Status Sosial ({positionedNodes.length} Siswa)
+          </h2>
+          <div className="max-h-[540px] overflow-y-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-white">
+                <tr className="border-b border-slate-200 uppercase text-slate-500">
+                  <th className="py-2 pr-2">No</th>
+                  <th className="py-2 pr-2">Nama Siswa</th>
+                  <th className="py-2 pr-2 text-center">Dipilih</th>
+                  <th className="py-2 pr-2 text-center">Ditolak</th>
+                  <th className="py-2">Kategori Sosial</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {positionedNodes.map((n) => (
+                  <tr
+                    key={n.studentId}
+                    onClick={() => setFocusedStudentId(n.studentId)}
+                    className={`cursor-pointer hover:bg-slate-50 ${
+                      focusedStudentId === n.studentId ? "bg-blue-50/60" : ""
+                    }`}
+                  >
+                    <td className="py-2.5 pr-2 font-mono text-slate-500">{n.indexNo}</td>
+                    <td className="py-2.5 pr-2 font-semibold text-slate-900">{n.fullName}</td>
+                    <td className="py-2.5 pr-2 text-center font-bold tabular-nums text-slate-800">
+                      {n.chosenCount}
+                    </td>
+                    <td className="py-2.5 pr-2 text-center tabular-nums text-slate-600">
+                      {n.rejectedCount}
+                    </td>
+                    <td className="py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${getStatusBadgeClass(
+                          n.statusCategory
+                        )}`}
+                      >
+                        {n.statusCategory}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       </div>
 
       <PaperPreview
         title={`LAPORAN SOSIOGRAM & KARTU SOSIOMETRI KELAS ${activeClass?.name ?? ""}`}
-        subtitle={`TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`}
+        subtitle={`TAHUN PELAJARAN ${schoolBundle.netriSchool.activeAcademicYear} — SEMESTER ${schoolBundle.netriSchool.activeSemester}`}
         kop={docMeta.kop}
         signature={docMeta.signature}
         initialPaperSize={docMeta.printSettings.paperSize}
@@ -238,13 +327,21 @@ export default function GuruSosiometriPage() {
               schoolName: docMeta.kop.schoolName,
               schoolAddress: docMeta.kop.addressLine,
               schoolContact: docMeta.kop.contactLine,
+              agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+              schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
             },
             documentTitle: `LAPORAN SOSIOMETRI KELAS ${activeClass?.name ?? ""}`,
-            documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-            paragraphs: [],
+            documentSubtitle: `TAHUN PELAJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
+            paragraphs: [
+              {
+                heading: "Ringkasan Dinamika Kelas",
+                body: `Jumlah siswa terdaftar pada rombongan belajar ${activeClass?.name ?? ""} sebanyak ${sociogram.totalStudents} peserta didik dengan tingkat partisipasi responden saat ini ${sociogram.respondentCount} siswa.`,
+              },
+            ],
             table: {
-              headers: ["Nama Siswa", "Dipilih", "Ditolak", "Memilih Teman", "Kategori Sosial"],
-              rows: sociogram.nodes.map((n) => [
+              headers: ["No", "Nama Siswa", "Dipilih", "Ditolak", "Teman yang Dipilih", "Kategori Sosial"],
+              rows: positionedNodes.map((n) => [
+                String(n.indexNo),
                 n.fullName,
                 String(n.chosenCount),
                 String(n.rejectedCount),
@@ -257,6 +354,7 @@ export default function GuruSosiometriPage() {
               cityAndDate,
             },
           });
+          toast.success("Laporan Sosiometri (.docx) berhasil diunduh.");
         }}
       >
         <table>
@@ -271,12 +369,12 @@ export default function GuruSosiometriPage() {
             </tr>
           </thead>
           <tbody>
-            {sociogram.nodes.map((n, i) => (
+            {positionedNodes.map((n) => (
               <tr key={n.studentId}>
-                <td>{i + 1}</td>
+                <td>{n.indexNo}</td>
                 <td>{n.fullName}</td>
-                <td>{n.chosenCount}</td>
-                <td>{n.rejectedCount}</td>
+                <td style={{ textAlign: "center" }}>{n.chosenCount}</td>
+                <td style={{ textAlign: "center" }}>{n.rejectedCount}</td>
                 <td>{n.chosenPeerNames.join(", ") || "-"}</td>
                 <td>{n.statusCategory}</td>
               </tr>

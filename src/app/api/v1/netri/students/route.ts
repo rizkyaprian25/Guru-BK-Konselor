@@ -32,9 +32,10 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const requestedClassId = searchParams.get("classId") || undefined;
+    const searchQuery = searchParams.get("search") || undefined;
     const pagination = PaginationQuerySchema.parse({
       page: searchParams.get("page") ?? 1,
-      limit: searchParams.get("limit") ?? 25,
+      limit: searchParams.get("limit") ?? 45,
     });
 
     if (auth.actor === "siswa") {
@@ -50,7 +51,8 @@ export async function GET(request: NextRequest) {
       const result = await adapter.listStudentsByClass(
         auth.siswaSession.classId,
         pagination.page,
-        pagination.limit
+        pagination.limit,
+        searchQuery
       );
 
       // Minimalkan PII siswa saat diakses dari Portal Siswa (tanpa nomor HP/alamat/tgl lahir teman)
@@ -86,7 +88,8 @@ export async function GET(request: NextRequest) {
     const result = await adapter.listStudentsByClass(
       requestedClassId,
       pagination.page,
-      pagination.limit
+      pagination.limit,
+      searchQuery
     );
 
     return apiSuccess({

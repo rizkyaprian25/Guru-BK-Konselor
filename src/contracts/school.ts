@@ -20,8 +20,12 @@ export const LogoDataUriSchema = z
   .string()
   .max(115000, "Ukuran logo maksimal 80 KB setelah kompresi WebP.")
   .refine(
-    (val) => val.startsWith("data:image/webp;base64,") || val.startsWith("data:image/png;base64,") || val.startsWith("https://"),
-    "Format logo harus berupa WebP/PNG base64 terkompresi atau URL HTTPS yang valid."
+    (val) =>
+      val.startsWith("data:image/webp;base64,") ||
+      val.startsWith("data:image/png;base64,") ||
+      val.startsWith("/logos/") ||
+      val.startsWith("https://"),
+    "Format logo harus berupa WebP/PNG base64 terkompresi, path /logos/, atau URL HTTPS yang valid."
   )
   .nullable();
 

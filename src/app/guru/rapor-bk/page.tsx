@@ -1,23 +1,39 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Lock, Users } from "lucide-react";
-import type { NetriStudent, SupportAssessmentResult } from "@/contracts";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
-import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { FileCheck2, Lock } from "lucide-react";
+import type {
+  ImuPdAnalysisResult,
+  NetriAttendanceAlert,
+  NetriClass,
+  NetriStudent,
+  SupportAssessmentResult,
+} from "@/contracts";
+import type { SociogramNode } from "@/core/domain/sociometry-engine";
+import type { DecryptedCaseRecord, StoredWarningLetter } from "@/core/data/bk-store";
+import {
+  buildDocumentMeta,
+  formatIndonesianDate,
+  type SchoolSettingsBundle,
+} from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
-import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { PageHeader } from "@/components/ui/page-header";
+import { StudentPicker } from "@/components/ui/student-picker";
+import { useToast } from "@/components/ui/toast-provider";
+import {
+  ErrorState,
+  LoadingSkeleton,
+  OfflineStatusBanner,
+} from "@/components/ui/screen-states";
 
-interface RaporProfilePayload {
+interface RaporProfileData {
   student: NetriStudent;
-  attendanceAlert: { alfaCount: number; lateCount: number } | null;
+  attendanceAlert: NetriAttendanceAlert | null;
   imuResponse: {
-    analysis: {
-      overallPercentage: number;
-      urgencyLabel: string;
-      recommendedService: string;
-    };
-    freeTextConcern: string;
+    analysis: ImuPdAnalysisResult;
+    submittedAt: string;
   } | null;
   supportAssessments: {
     riasec: SupportAssessmentResult | null;
@@ -25,268 +41,407 @@ interface RaporProfilePayload {
     multipleIntelligence: SupportAssessmentResult | null;
     personality: SupportAssessmentResult | null;
   };
-  sociometryNode: {
-    chosenCount: number;
-    statusCategory: string;
-  } | null;
+  sociometryNode: SociogramNode | null;
   counselingHistory: Array<{
     id: string;
-    requestedDatetime: string;
     serviceKind: string;
     status: string;
+    requestedDatetime: string;
   }>;
-  caseHistory: Array<{
-    id: string;
-    incidentDate: string;
-    caseCategory: string;
-    escalationLevel: string;
-  }>;
+  caseHistory: DecryptedCaseRecord[];
+  warningLetters: StoredWarningLetter[];
 }
 
-type RaporMode = "rapor_ortu" | "buku_pribadi";
+function RaporBkContent() {
+  const toast = useToast();
+  const searchParams = useSearchParams();
+  const queryStudentId = searchParams.get("studentId") || "";
 
-// Halaman Rapor BK (Untuk Orang Tua/Wali) & Buku Pribadi Siswa (Cumulative Record Rahasia Guru BK)
-export default function GuruRaporBkPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [students, setStudents] = useState<NetriStudent[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
-  const [mode, setMode] = useState<RaporMode>("rapor_ortu");
-  const [profile, setProfile] = useState<RaporProfilePayload | null>(null);
-  const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
+  const [classes, setClasses] = useState<NetriClass[]>([]);
+  const [selectedStudent, setSelectedStudent] = useState<NetriStudent | null>(null);
+  const [mode, setMode] = useState<"rapor_ortu" | "buku_pribadi">("rapor_ortu");
+  const [profile, setProfile] = useState<RaporProfileData | null>(null);
+  const [schoolMeta, setSchoolMeta] = useState<ReturnType<typeof buildDocumentMeta> | null>(
+    null
+  );
 
-  const loadStudentRapor = useCallback(async (studentId?: string) => {
+  async function loadProfileByStudent(studentId?: string) {
+    const query = studentId ? `?studentId=${encodeURIComponent(studentId)}` : "";
+    const res = await fetch(`/api/v1/rapor-bk${query}`);
+    const json = await res.json();
+    if (!json.success) {
+      throw new Error(json.error?.message || "Gagal memuat Rapor BK siswa.");
+    }
+    const data = json.data as RaporProfileData;
+    setProfile(data);
+    setSelectedStudent(data.student);
+  }
+
+  async function initPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = studentId ? `?studentId=${encodeURIComponent(studentId)}` : "";
-      const [stRes, rapRes, schRes] = await Promise.all([
-        fetch("/api/v1/netri/students?limit=50"),
-        fetch(`/api/v1/rapor-bk${qs}`),
+      const [ovRes, schoolRes] = await Promise.all([
+        fetch("/api/v1/netri/overview"),
         fetch("/api/v1/school"),
       ]);
-      const [stJson, rapJson, schJson] = await Promise.all([
-        stRes.json(),
-        rapRes.json(),
-        schRes.json(),
-      ]);
-      if (!stJson.success || !rapJson.success || !schJson.success) {
-        throw new Error("Gagal memuat Rapor BK siswa.");
+      const [ovJson, schoolJson] = await Promise.all([ovRes.json(), schoolRes.json()]);
+
+      if (ovJson.success) {
+        setClasses(ovJson.data.classes ?? []);
       }
-      setStudents(stJson.data.items);
-      setProfile(rapJson.data);
-      setSelectedStudentId(rapJson.data.student.id);
-      setSchoolBundle(schJson.data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat data.");
+      if (schoolJson.success) {
+        setSchoolMeta(buildDocumentMeta(schoolJson.data as SchoolSettingsBundle));
+      }
+
+      await loadProfileByStudent(queryStudentId || undefined);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat halaman Rapor BK.");
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    void loadStudentRapor();
-  }, [loadStudentRapor]);
-
-  if (loading) return <LoadingSkeleton rows={3} />;
-  if (error || !profile || !schoolBundle) {
-    return (
-      <ErrorState
-        message={error ?? "Data Rapor BK tidak tersedia."}
-        onRetry={() => void loadStudentRapor(selectedStudentId || undefined)}
-      />
-    );
   }
 
-  const docMeta = buildDocumentMeta(schoolBundle);
-  const docTitle =
-    mode === "rapor_ortu"
-      ? "RAPOR BIMBINGAN DAN KONSELING PESERTA DIDIK SMP"
-      : "BUKU PRIBADI SISWA (CUMULATIVE RECORD — RAHASIA BK)";
+  useEffect(() => {
+    initPage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryStudentId]);
+
+  async function handleSelectStudent(student: NetriStudent) {
+    setSelectedStudent(student);
+    try {
+      await loadProfileByStudent(student.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal mengganti profil siswa.");
+    }
+  }
+
+  async function handleExportDocx() {
+    if (!profile || !schoolMeta) return;
+
+    const isBukuPribadi = mode === "buku_pribadi";
+    const rows: string[][] = [
+      ["Nama Peserta Didik", profile.student.fullName],
+      ["Nomor Induk Siswa (NIS)", profile.student.nis ?? profile.student.nisn],
+      ["Kelas / Jenis Kelamin", `${profile.student.className} (${profile.student.gender})`],
+      [
+        "Rekap Kehadiran (Netri SMS)",
+        profile.attendanceAlert
+          ? `Alpha: ${profile.attendanceAlert.alfaCount} kali | Terlambat: ${profile.attendanceAlert.lateCount} kali`
+          : "Kehadiran baik (tidak ada alpha berulang tercatat)",
+      ],
+      [
+        "Gaya Belajar (VAK)",
+        profile.supportAssessments.vak
+          ? `${profile.supportAssessments.vak.dominantLabel} — ${profile.supportAssessments.vak.smpRecommendation}`
+          : "Belum mengisi asesmen gaya belajar",
+      ],
+      [
+        "Minat Bakat (RIASEC)",
+        profile.supportAssessments.riasec
+          ? `${profile.supportAssessments.riasec.dominantLabel} — ${profile.supportAssessments.riasec.smpRecommendation}`
+          : "Belum mengisi asesmen RIASEC",
+      ],
+      [
+        "Kecerdasan Majemuk",
+        profile.supportAssessments.multipleIntelligence
+          ? `${profile.supportAssessments.multipleIntelligence.dominantLabel} (${profile.supportAssessments.multipleIntelligence.smpRecommendation})`
+          : "Belum mengisi instrumen MI",
+      ],
+      [
+        "Keterhubungan Sosial (Sosiometri)",
+        profile.sociometryNode
+          ? `Status: ${profile.sociometryNode.statusCategory} (${profile.sociometryNode.chosenCount} pilihan teman)`
+          : "Belum tersedia data sosiometri kelas",
+      ],
+    ];
+
+    if (isBukuPribadi) {
+      const topImuDomain = profile.imuResponse
+        ? [...profile.imuResponse.analysis.domainScores].sort(
+            (a, b) => b.percentage - a.percentage
+          )[0]
+        : null;
+      rows.push(
+        [
+          "Domain Prioritas IMU-PD",
+          profile.imuResponse
+            ? `${topImuDomain ? topImuDomain.domain.toUpperCase() : "UMUM"} (${profile.imuResponse.analysis.overallPercentage}% • ${profile.imuResponse.analysis.urgencyLabel} • ${profile.imuResponse.analysis.recommendedService})`
+            : "Belum mengisi IMU-PD",
+        ],
+        [
+          "Riwayat Layanan & Pembinaan",
+          `Konseling: ${profile.counselingHistory.length} sesi | Kasus: ${profile.caseHistory.length} | Surat: ${profile.warningLetters.length}`,
+        ]
+      );
+    }
+
+    await exportDocumentToDocx({
+      filename: `${isBukuPribadi ? "Buku_Pribadi" : "Rapor_BK"}_${profile.student.fullName.replace(/\s+/g, "_")}`,
+      paperSize: schoolMeta.printSettings.paperSize,
+      kop: {
+        agencyLine1: schoolMeta.kop.agencyLine1,
+        agencyLine2: schoolMeta.kop.agencyLine2,
+        schoolName: schoolMeta.kop.schoolName,
+        schoolAddress: schoolMeta.kop.addressLine,
+        schoolContact: schoolMeta.kop.contactLine,
+        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
+      },
+      confidentialStamp: isBukuPribadi
+        ? "RAHASIA — ARSIP INTERNAL BIMBINGAN DAN KONSELING"
+        : undefined,
+      documentTitle: isBukuPribadi
+        ? "BUKU PRIBADI & REKAM KONSELING PESERTA DIDIK"
+        : "LAPORAN PERKEMBANGAN PESERTA DIDIK (RAPOR BK)",
+      documentSubtitle: `${profile.student.fullName} • NIS ${profile.student.nis} • Kelas ${profile.student.className}`,
+      paragraphs: [
+        {
+          body: isBukuPribadi
+            ? "Dokumen rahasia internal Guru Bimbingan dan Konseling sesuai Kode Etik ABKIN. Dilarang menyebarluaskan catatan konseling maupun kronologi kasus di luar kepentingan pembinaan profesional."
+            : "Laporan ini disusun untuk memberikan gambaran menyeluruh perkembangan pribadi, sosial, belajar, dan potensi karier putra/putri Bapak/Ibu agar terjalin pendampingan sinergis antara sekolah dan keluarga.",
+        },
+      ],
+      table: {
+        headers: ["Aspek Perkembangan & Layanan BK", "Deskripsi & Hasil Pemetaan"],
+        rows,
+      },
+      signature: {
+        principalTitle: schoolMeta.signature.principalTitle,
+        principalName: schoolMeta.signature.principalName,
+        principalNip: schoolMeta.signature.principalNip,
+        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
+          new Date().toISOString()
+        )}`,
+        counselorTitle: schoolMeta.signature.counselorTitle,
+        counselorName: schoolMeta.signature.counselorName,
+        counselorIdLabel: schoolMeta.signature.counselorIdLabel,
+        counselorNip: schoolMeta.signature.counselorNip,
+      },
+      signatureLayout: isBukuPribadi ? "standard" : "with_parent",
+      extraSigners: isBukuPribadi
+        ? undefined
+        : { parentName: `Orang Tua / Wali ${profile.student.fullName}` },
+    });
+    toast.success("Berkas Rapor / Buku Pribadi .docx berhasil diunduh.");
+  }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Rapor BK &amp; Buku Pribadi Siswa</h1>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Gabungan otomatis data Netri, absensi, asesmen SMP, sosiometri, dan riwayat layanan BK.
-          </p>
-        </div>
+      <OfflineStatusBanner />
 
-        <select
-          value={selectedStudentId}
-          onChange={(e) => void loadStudentRapor(e.target.value)}
-          className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-sm font-semibold"
-        >
-          {students.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.fullName} ({s.className})
-            </option>
-          ))}
-        </select>
-      </div>
+      <PageHeader
+        title="Rapor BK & Buku Pribadi Siswa"
+        description="Cetak Rapor Perkembangan BK ramah orang tua maupun Buku Pribadi Rahasia untuk arsip internal konselor dari 884 peserta didik Netri SMS."
+        badge="884 Siswa • 2 Mode Cetak"
+      />
 
-      {/* Mode Switcher: Rapor Ortu (Non-Rahasia) vs Buku Pribadi (Rahasia Guru BK) */}
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => setMode("rapor_ortu")}
-          className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-xs font-bold ${
-            mode === "rapor_ortu"
-              ? "bg-[var(--brand-primary)] text-white"
-              : "border border-[var(--border-subtle)] bg-[var(--surface-card)]"
-          }`}
-        >
-          <Users className="h-4 w-4" />
-          Rapor BK (Untuk Orang Tua/Wali)
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode("buku_pribadi")}
-          className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-xs font-bold ${
-            mode === "buku_pribadi"
-              ? "bg-amber-700 text-white"
-              : "border border-[var(--border-subtle)] bg-[var(--surface-card)]"
-          }`}
-        >
-          <Lock className="h-4 w-4" />
-          Buku Pribadi Siswa (Arsip Rahasia BK)
-        </button>
-      </div>
+      {loading && <LoadingSkeleton rows={4} />}
+      {!loading && error && <ErrorState message={error} onRetry={initPage} />}
 
-      <PaperPreview
-        title={docTitle}
-        subtitle={`TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear} — SEMESTER ${schoolBundle.netriSchool.activeSemester}`}
-        kop={docMeta.kop}
-        signature={docMeta.signature}
-        initialPaperSize={docMeta.printSettings.paperSize}
-        onExportDocx={async (paperSize, cityAndDate) => {
-          await exportDocumentToDocx({
-            filename: `${mode}_${profile.student.fullName.replace(/\s+/g, "_")}`,
-            paperSize,
-            kop: {
-              agencyLine1: docMeta.kop.agencyLine1,
-              agencyLine2: docMeta.kop.agencyLine2,
-              schoolName: docMeta.kop.schoolName,
-              schoolAddress: docMeta.kop.addressLine,
-              schoolContact: docMeta.kop.contactLine,
-            },
-            documentTitle: docTitle,
-            documentSubtitle: `${profile.student.fullName} (Kelas ${profile.student.className})`,
-            paragraphs: [
-              {
-                heading: "Identitas Siswa (Netri SMS)",
-                body: `Nama: ${profile.student.fullName} | NISN: ${profile.student.nisn} | Kelas: ${profile.student.className} | Orang Tua: ${profile.student.parentName ?? "-"}`,
-              },
-              {
-                heading: "Pemetaan Potensi & Rekomendasi SMP",
-                body: [
-                  `Minat Bakat RIASEC: ${profile.supportAssessments.riasec ? `${profile.supportAssessments.riasec.dominantLabel} — ${profile.supportAssessments.riasec.smpRecommendation}` : "Belum mengisi"}`,
-                  `Gaya Belajar VAK: ${profile.supportAssessments.vak?.dominantLabel ?? "Belum mengisi"}`,
-                  `Kecerdasan Majemuk: ${profile.supportAssessments.multipleIntelligence?.dominantCode ?? "Belum mengisi"}`,
-                ].join("\n"),
-              },
-            ],
-            signature: {
-              ...docMeta.signature,
-              cityAndDate,
-            },
-          });
-        }}
-      >
-        <h3>1. Identitas Peserta Didik (Data Netri SMS)</h3>
-        <table>
-          <tbody>
-            <tr>
-              <th style={{ width: "28%" }}>Nama Lengkap</th>
-              <td>{profile.student.fullName}</td>
-              <th style={{ width: "22%" }}>Kelas / NISN</th>
-              <td>
-                {profile.student.className} / {profile.student.nisn}
-              </td>
-            </tr>
-            <tr>
-              <th>Orang Tua / Wali</th>
-              <td>{profile.student.parentName ?? "-"}</td>
-              <th>Catatan Kehadiran Netri</th>
-              <td>
-                {profile.attendanceAlert
-                  ? `${profile.attendanceAlert.alfaCount}x Alfa, ${profile.attendanceAlert.lateCount}x Terlambat`
-                  : "Kehadiran Baik (Tidak ada sinyal alfa)"}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      {!loading && !error && (
+        <div className="space-y-5">
+          {/* Panel Pilih Siswa & Mode Dokumen */}
+          <div className="grid gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <StudentPicker
+                classes={classes}
+                value={selectedStudent?.id ?? ""}
+                selectedStudent={selectedStudent}
+                onSelect={handleSelectStudent}
+                label="Cari & Pilih Peserta Didik (Seluruh Kelas 7A–9G)"
+              />
+            </div>
 
-        <h3>2. Profil Potensi, Minat Bakat &amp; Gaya Belajar SMP</h3>
-        <table>
-          <thead>
-            <tr>
-              <th>Aspek Pemetaan</th>
-              <th>Hasil Utama</th>
-              <th>Rekomendasi Pengembangan SMP</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Minat Bakat (RIASEC)</td>
-              <td>{profile.supportAssessments.riasec?.dominantLabel ?? "Belum mengisi"}</td>
-              <td>{profile.supportAssessments.riasec?.smpRecommendation ?? "-"}</td>
-            </tr>
-            <tr>
-              <td>Gaya Belajar (VAK)</td>
-              <td>{profile.supportAssessments.vak?.dominantLabel ?? "Belum mengisi"}</td>
-              <td>{profile.supportAssessments.vak?.smpRecommendation ?? "-"}</td>
-            </tr>
-            <tr>
-              <td>Kecerdasan Majemuk</td>
-              <td>
-                {profile.supportAssessments.multipleIntelligence?.dominantCode ?? "Belum mengisi"}
-              </td>
-              <td>
-                {profile.supportAssessments.multipleIntelligence?.smpRecommendation ?? "-"}
-              </td>
-            </tr>
-            <tr>
-              <td>Tipe Kepribadian</td>
-              <td>{profile.supportAssessments.personality?.dominantLabel ?? "Belum mengisi"}</td>
-              <td>{profile.supportAssessments.personality?.smpRecommendation ?? "-"}</td>
-            </tr>
-            <tr>
-              <td>Dinamika Sosial (Sosiometri)</td>
-              <td>{profile.sociometryNode?.statusCategory ?? "Belum dipetakan"}</td>
-              <td>
-                {profile.sociometryNode
-                  ? `Dipilih oleh ${profile.sociometryNode.chosenCount} teman sekelas.`
-                  : "-"}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {mode === "buku_pribadi" && (
-          <>
-            <h3>3. Catatan Rahasia BK (IMU-PD, Konseling &amp; Pembinaan Non-Poin)</h3>
-            <p>
-              <strong>Status IMU-PD:</strong>{" "}
-              {profile.imuResponse
-                ? `${profile.imuResponse.analysis.overallPercentage}% (${profile.imuResponse.analysis.urgencyLabel} → ${profile.imuResponse.analysis.recommendedService})`
-                : "Belum mengisi IMU-PD"}
-            </p>
-            {profile.imuResponse?.freeTextConcern && (
-              <p>
-                <strong>Curhatan Siswa:</strong> {profile.imuResponse.freeTextConcern}
+            <div className="flex flex-col justify-between gap-2 lg:col-span-5">
+              <span className="text-xs font-semibold text-slate-700">
+                Mode Dokumen Cetak
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMode("rapor_ortu")}
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
+                    mode === "rapor_ortu"
+                      ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900 shadow-xs"
+                      : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
+                  }`}
+                >
+                  <FileCheck2 className="h-4 w-4" />
+                  Rapor Orang Tua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("buku_pribadi")}
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
+                    mode === "buku_pribadi"
+                      ? "border-rose-500 bg-rose-50 text-rose-900 shadow-xs"
+                      : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
+                  }`}
+                >
+                  <Lock className="h-4 w-4" />
+                  Buku Pribadi (Rahasia)
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                {mode === "rapor_ortu"
+                  ? "Menyertakan kolom tanda tangan Orang Tua / Wali & bahasa suportif."
+                  : "Menyertakan cap RAHASIA internal, skor IMU-PD, riwayat konseling & kasus."}
               </p>
-            )}
-            <p>
-              <strong>Riwayat Sesi/Ajuan Konseling:</strong> {profile.counselingHistory.length}{" "}
-              catatan | <strong>Riwayat Kasus Pembinaan:</strong> {profile.caseHistory.length}{" "}
-              catatan
-            </p>
-          </>
-        )}
-      </PaperPreview>
+            </div>
+          </div>
+
+          {profile && schoolMeta && (
+            <PaperPreview
+              title={
+                mode === "buku_pribadi"
+                  ? "BUKU PRIBADI & REKAM KONSELING PESERTA DIDIK"
+                  : "LAPORAN PERKEMBANGAN PESERTA DIDIK (RAPOR BK)"
+              }
+              subtitle={`${profile.student.fullName} • NIS ${profile.student.nis} • Kelas ${profile.student.className}`}
+              confidentialStamp={
+                mode === "buku_pribadi"
+                  ? "RAHASIA — ARSIP INTERNAL BIMBINGAN DAN KONSELING"
+                  : undefined
+              }
+              signatureLayout={mode === "buku_pribadi" ? "standard" : "with_parent"}
+              extraSigners={
+                mode === "buku_pribadi"
+                  ? undefined
+                  : { parentName: `Orang Tua / Wali ${profile.student.fullName}` }
+              }
+              kop={schoolMeta.kop}
+              signature={schoolMeta.signature}
+              initialPaperSize={schoolMeta.printSettings.paperSize}
+              onExportDocx={handleExportDocx}
+            >
+              <div className="space-y-4 text-[11.5px] leading-relaxed">
+                <p className="text-justify">
+                  {mode === "buku_pribadi"
+                    ? "Dokumen ini merupakan arsip rahasia layanan Bimbingan dan Konseling SMP Negeri 3 Cibungbulang sesuai Kode Etik Profesi Bimbingan dan Konseling. Digunakan secara terbatas oleh Guru BK untuk keperluan pendampingan profesional."
+                    : "Laporan perkembangan ini disusun sebagai bahan komunikasi konstruktif antara sekolah dan orang tua/wali dalam mendukung pertumbuhan pribadi, sosial, kebiasaan belajar, serta kesiapan karier peserta didik."}
+                </p>
+
+                <table className="w-full border-collapse border border-black text-left">
+                  <thead>
+                    <tr className="bg-slate-100">
+                      <th className="w-[36%] border border-black px-2.5 py-1.5 font-bold">
+                        Aspek Perkembangan &amp; Layanan
+                      </th>
+                      <th className="border border-black px-2.5 py-1.5 font-bold">
+                        Catatan &amp; Hasil Pemetaan
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="border border-black px-2.5 py-1.5 font-semibold">
+                        Identitas Peserta Didik
+                      </td>
+                      <td className="border border-black px-2.5 py-1.5">
+                        {profile.student.fullName} (NIS: {profile.student.nis}) — Kelas{" "}
+                        {profile.student.className} ({profile.student.gender})
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2.5 py-1.5 font-semibold">
+                        Rekap Kehadiran (Netri SMS)
+                      </td>
+                      <td className="border border-black px-2.5 py-1.5">
+                        {profile.attendanceAlert
+                          ? `Alpha: ${profile.attendanceAlert.alfaCount} kali | Terlambat: ${profile.attendanceAlert.lateCount} kali`
+                          : "Baik (tidak ada ketidakhadiran tanpa keterangan yang menonjol)"}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2.5 py-1.5 font-semibold">
+                        Gaya Belajar (VAK)
+                      </td>
+                      <td className="border border-black px-2.5 py-1.5">
+                        {profile.supportAssessments.vak
+                          ? `${profile.supportAssessments.vak.dominantLabel} — ${profile.supportAssessments.vak.smpRecommendation}`
+                          : "Belum mengisi asesmen gaya belajar"}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2.5 py-1.5 font-semibold">
+                        Minat &amp; Bakat (RIASEC)
+                      </td>
+                      <td className="border border-black px-2.5 py-1.5">
+                        {profile.supportAssessments.riasec
+                          ? `${profile.supportAssessments.riasec.dominantLabel} — ${profile.supportAssessments.riasec.smpRecommendation}`
+                          : "Belum mengisi asesmen minat bakat"}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2.5 py-1.5 font-semibold">
+                        Kecerdasan Majemuk &amp; Kepribadian
+                      </td>
+                      <td className="border border-black px-2.5 py-1.5">
+                        {profile.supportAssessments.multipleIntelligence?.dominantLabel ||
+                          "MI belum diisi"}{" "}
+                        •{" "}
+                        {profile.supportAssessments.personality?.dominantLabel ||
+                          "Profil kepribadian belum diisi"}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-2.5 py-1.5 font-semibold">
+                        Dinamika Sosial Kelas (Sosiometri)
+                      </td>
+                      <td className="border border-black px-2.5 py-1.5">
+                        {profile.sociometryNode
+                          ? `Kategori: ${profile.sociometryNode.statusCategory} (${profile.sociometryNode.chosenCount} pilihan teman)`
+                          : "Belum tersedia data sosiometri kelas"}
+                      </td>
+                    </tr>
+
+                    {mode === "buku_pribadi" && (
+                      <>
+                        <tr>
+                          <td className="border border-black bg-rose-50/50 px-2.5 py-1.5 font-semibold">
+                            Prioritas Kebutuhan (IMU-PD)
+                          </td>
+                          <td className="border border-black px-2.5 py-1.5">
+                            {profile.imuResponse
+                              ? (() => {
+                                  const topDomain = [
+                                    ...profile.imuResponse.analysis.domainScores,
+                                  ].sort((a, b) => b.percentage - a.percentage)[0];
+                                  return `Domain ${topDomain ? topDomain.domain.toUpperCase() : "UMUM"} (${profile.imuResponse.analysis.overallPercentage}%) — ${profile.imuResponse.analysis.urgencyLabel} (${profile.imuResponse.analysis.recommendedService})`;
+                                })()
+                              : "Belum mengisi angket IMU-PD"}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="border border-black bg-rose-50/50 px-2.5 py-1.5 font-semibold">
+                            Riwayat Konseling &amp; Pembinaan
+                          </td>
+                          <td className="border border-black px-2.5 py-1.5">
+                            {profile.counselingHistory.length} pengajuan konseling •{" "}
+                            {profile.caseHistory.length} catatan pembinaan •{" "}
+                            {profile.warningLetters.length} surat diterbitkan
+                          </td>
+                        </tr>
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </PaperPreview>
+          )}
+        </div>
+      )}
     </div>
+  );
+}
+
+export default function RaporBkPage() {
+  return (
+    <Suspense fallback={<LoadingSkeleton rows={4} />}>
+      <RaporBkContent />
+    </Suspense>
   );
 }

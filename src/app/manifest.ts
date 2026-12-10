@@ -1,30 +1,36 @@
 import type { MetadataRoute } from "next";
 
-// Web App Manifest bawaan Next.js untuk instalasi PWA di Android, iOS, dan Desktop
+// Web App Manifest resmi Bimbingan & Konseling SMP Negeri 3 Cibungbulang (PWA Android, iOS, Desktop)
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Guru BK Konselor — Layanan BK Terintegrasi Netri",
-    short_name: "Guru BK",
+    name: "BK SMP Negeri 3 Cibungbulang — Sistem Bimbingan & Konseling",
+    short_name: "BK SMPN 3",
     description:
-      "Aplikasi PWA Administrasi, Asesmen IMU-PD, Layanan Konseling, dan Pembinaan Siswa SMP terintegrasi Netri SMS.",
+      "Aplikasi PWA Administrasi, Asesmen IMU-PD, Layanan Konseling, dan Pembinaan Siswa SMP Negeri 3 Cibungbulang terintegrasi Netri SMS.",
     start_url: "/",
     scope: "/",
     display: "standalone",
     orientation: "portrait-primary",
-    background_color: "#f4f6f5",
-    theme_color: "#0f766e",
+    background_color: "#f8fafc",
+    theme_color: "#1e40af",
     lang: "id",
     icons: [
       {
-        src: "/icons/icon.svg",
-        sizes: "any",
-        type: "image/svg+xml",
+        src: "/icons/icon-192.png",
+        sizes: "192x192",
+        type: "image/png",
         purpose: "any",
       },
       {
-        src: "/icons/icon.svg",
-        sizes: "any",
-        type: "image/svg+xml",
+        src: "/icons/icon-512.png",
+        sizes: "512x512",
+        type: "image/png",
+        purpose: "any",
+      },
+      {
+        src: "/icons/icon-512.png",
+        sizes: "512x512",
+        type: "image/png",
         purpose: "maskable",
       },
     ],

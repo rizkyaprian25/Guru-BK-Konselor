@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Clock, MessageSquare } from "lucide-react";
 import type { CounselingRequestStatus } from "@/contracts";
+import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface CounselingRow {
   id: string;
@@ -19,6 +21,7 @@ interface CounselingRow {
 
 // Halaman Pengelolaan Ajuan & Jadwal Konseling dari Siswa
 export default function GuruKonselingPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<CounselingRow[]>([]);
@@ -51,6 +54,7 @@ export default function GuruKonselingPage() {
       body: JSON.stringify({ id, status, counselorReply }),
     });
     if (res.ok) {
+      toast.success("Status ajuan konseling diperbarui.");
       await loadRequests();
     }
   }
@@ -60,12 +64,10 @@ export default function GuruKonselingPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Ajuan &amp; Jadwal Konseling</h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Seluruh isi keluhan siswa dienkripsi di server untuk menjaga azas kerahasiaan BK.
-        </p>
-      </div>
+      <PageHeader
+        title="Ajuan & Jadwal Konseling"
+        description="Seluruh isi keluhan peserta didik dienkripsi di server untuk menjaga azas kerahasiaan Bimbingan dan Konseling."
+      />
 
       {rows.length === 0 ? (
         <EmptyState

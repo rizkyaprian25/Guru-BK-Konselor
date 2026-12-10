@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Save } from "lucide-react";
 import type { BkDomain, ClassNeedProfile, ImuPdItem } from "@/contracts";
+import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
 // Halaman Agregasi Profil Kebutuhan Kelas & Editor Bank Soal IMU-PD SMP (100% Editable)
 export default function GuruProfilKelasPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [classProfiles, setClassProfiles] = useState<ClassNeedProfile[]>([]);
@@ -61,6 +64,7 @@ export default function GuruProfilKelasPage() {
         setNewStatement("");
         setNewAlur("");
         setNewMateri("");
+        toast.success("Butir soal baru ditambahkan ke bank soal IMU-PD.");
         await loadData();
       }
     } finally {
@@ -73,13 +77,10 @@ export default function GuruProfilKelasPage() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Profil Kelas &amp; Bank Soal IMU-PD</h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Agregasi otomatis kebutuhan per kelas VII–IX beserta bank soal yang dapat Anda ubah atau
-          tambah kapan saja.
-        </p>
-      </div>
+      <PageHeader
+        title="Profil Kelas & Bank Soal IMU-PD"
+        description="Agregasi otomatis kebutuhan per rombongan belajar kelas VII–IX beserta bank soal yang dapat disesuaikan."
+      />
 
       {/* Ringkasan Per Kelas */}
       <section className="grid gap-4 md:grid-cols-3">

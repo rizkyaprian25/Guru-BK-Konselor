@@ -32,15 +32,15 @@ export async function POST(request: NextRequest) {
     const parsed = StudentVerifyInputSchema.parse(body);
 
     const adapter = getNetriAdapter();
-    const session = await adapter.verifyStudentCredentials(
-      parsed.nisn,
-      parsed.tanggalLahir
-    );
+    const session = await adapter.verifyStudentCredentials(parsed.nisn, {
+      classId: parsed.classId,
+      birthDate: parsed.tanggalLahir,
+    });
 
     if (!session) {
       return apiError(
         "UNAUTHORIZED",
-        "NIS/NISN atau tanggal lahir tidak cocok dengan data aktif sekolah.",
+        "NIS/NISN tidak ditemukan di kelas tersebut atau data verifikasi tidak cocok.",
         401
       );
     }

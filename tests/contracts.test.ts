@@ -73,11 +73,11 @@ test("Eskalasi pembinaan non-poin dan penomoran surat SP/Panggilan Ortu", () => 
 
   assert.equal(
     generateLetterNumber("sp1", 4, "2026-08-19"),
-    "004/SP1-BK/VIII/2026"
+    "421.3/004/SP1-BK/SMPN3/VIII/2026"
   );
   assert.equal(
     generateLetterNumber("panggilan_ortu", 12, "2026-12-01"),
-    "012/PGL-BK/XII/2026"
+    "421.3/012/PGL-BK/SMPN3/XII/2026"
   );
 });
 
@@ -155,7 +155,7 @@ test("MockNetriAdapter memverifikasi siswa via NISN+Tgl Lahir dan mengembalikan 
   const okSession = await adapter.verifyStudentCredentials("0131234501", "2013-05-14");
   assert.ok(okSession);
   assert.equal(okSession.fullName, "Aulia Pratama");
-  assert.equal(okSession.nisnMasked, "******4501");
+  assert.equal(okSession.nisnMasked, "*6001");
 
   const wrongDob = await adapter.verifyStudentCredentials("0131234501", "2013-01-01");
   assert.equal(wrongDob, null);
@@ -283,4 +283,35 @@ test("NetriStudentSchema menerima ID bertipe TEXT asli Netri SMS & birthDate nul
     isActive: true,
   });
   assert.equal(parsed.success, true);
+});
+
+test("StudentVerifyInputSchema & MockNetriAdapter mendukung verifikasi Kelas + NIS serta pencarian nama siswa", async () => {
+  const firstStudent = MOCK_NETRI_STUDENTS[0];
+  const studentNis = firstStudent.nis ?? firstStudent.nisn;
+  const validClassNis = StudentVerifyInputSchema.safeParse({
+    nisn: studentNis,
+    classId: firstStudent.classId,
+  });
+  assert.equal(validClassNis.success, true);
+
+  const adapter = new MockNetriAdapter();
+  const verified = await adapter.verifyStudentCredentials(studentNis, {
+    classId: firstStudent.classId,
+  });
+  assert.ok(verified);
+  assert.equal(verified.studentId, firstStudent.id);
+
+  const wrongClass = await adapter.verifyStudentCredentials(studentNis, {
+    classId: "cls-wrong-9z",
+  });
+  assert.equal(wrongClass, null);
+
+  const searchRes = await adapter.listStudentsByClass(
+    undefined,
+    1,
+    25,
+    firstStudent.fullName.split(" ")[0]
+  );
+  assert.ok(searchRes.total >= 1);
+  assert.ok(searchRes.items.some((s) => s.id === firstStudent.id));
 });

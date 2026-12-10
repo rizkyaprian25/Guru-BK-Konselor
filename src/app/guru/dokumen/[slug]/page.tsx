@@ -1,315 +1,501 @@
 "use client";
 
-import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Plus, CheckCircle2 } from "lucide-react";
+import { FilePlus2, Lock, ShieldCheck } from "lucide-react";
 import { findSmpDocumentModule } from "@/core/domain/smp-document-catalog";
+import type { StoredServiceDocument } from "@/core/data/bk-fase3-store";
+import { enqueueOfflineMutation } from "@/core/offline/idb-queue";
+import {
+  buildDocumentMeta,
+  formatIndonesianDate,
+  type SchoolSettingsBundle,
+} from "@/core/documents/kop-helper";
+import {
+  PaperPreview,
+  type DocumentSignatureLayout,
+} from "@/components/documents/paper-preview";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
-import { buildDocumentMeta, formatIndonesianDate, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
-import { PaperPreview } from "@/components/documents/paper-preview";
-import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { PageHeader } from "@/components/ui/page-header";
+import { useToast } from "@/components/ui/toast-provider";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  OfflineStatusBanner,
+} from "@/components/ui/screen-states";
 
-interface ServiceDocRow {
-  id: string;
-  moduleSlug: string;
-  title: string;
-  targetSubject: string;
-  documentDate: string;
-  fields: Record<string, string>;
-  confidentialNotes: string;
+const ROMAN_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+
+function resolveSignatureLayout(slug: string): DocumentSignatureLayout {
+  if (
+    slug.includes("kunjungan-rumah") ||
+    slug.includes("alih-tangan") ||
+    slug.includes("konferensi-kasus") ||
+    slug.includes("perjanjian")
+  ) {
+    return "with_parent";
+  }
+  if (slug.includes("supervisi") || slug.includes("audit")) {
+    return "with_supervisor";
+  }
+  return "standard";
 }
 
-// Halaman Dinamis untuk seluruh modul di Pusat Dokumen RPL (Home Visit, Konferensi Kasus, Alih Kasus, Supervisi, Audit, Akreditasi, dll.)
-export default function GuruDynamicDokumenPage() {
+export default function DynamicDocumentModulePage() {
+  const toast = useToast();
   const params = useParams<{ slug: string }>();
-  const slug = typeof params?.slug === "string" ? params.slug : "";
-  const moduleDef = findSmpDocumentModule(slug);
+  const slug = typeof params.slug === "string" ? params.slug : "";
+  const mod = useMemo(() => findSmpDocumentModule(slug), [slug]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [docs, setDocs] = useState<ServiceDocRow[]>([]);
+  const [documents, setDocuments] = useState<StoredServiceDocument[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>("");
-  const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
+  const [schoolMeta, setSchoolMeta] = useState<ReturnType<typeof buildDocumentMeta> | null>(
+    null
+  );
 
-  const [title, setTitle] = useState("");
+  // State formulir dinamis
   const [targetSubject, setTargetSubject] = useState("");
-  const [documentDate, setDocumentDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [documentDate, setDocumentDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [confidentialNotes, setConfidentialNotes] = useState("");
-  const [savedMsg, setSavedMsg] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  const loadData = useCallback(async () => {
-    if (!slug) return;
+  async function loadAll() {
+    if (!mod) return;
     setLoading(true);
     setError(null);
     try {
-      const [resDoc, resSch] = await Promise.all([
-        fetch(`/api/v1/documents?slug=${encodeURIComponent(slug)}`),
+      const [docsRes, schoolRes] = await Promise.all([
+        fetch(`/api/v1/documents?slug=${encodeURIComponent(mod.slug)}`),
         fetch("/api/v1/school"),
       ]);
-      const [jsonDoc, jsonSch] = await Promise.all([resDoc.json(), resSch.json()]);
-      if (!jsonDoc.success || !jsonSch.success) {
-        throw new Error("Gagal memuat arsip dokumen layanan.");
+      const [docsJson, schoolJson] = await Promise.all([
+        docsRes.json(),
+        schoolRes.json(),
+      ]);
+
+      if (!docsJson.success) {
+        throw new Error(docsJson.error?.message || "Gagal memuat arsip dokumen.");
       }
-      const list = jsonDoc.data as ServiceDocRow[];
-      setDocs(list);
+
+      const list: StoredServiceDocument[] = docsJson.data ?? [];
+      setDocuments(list);
       if (list.length > 0 && !selectedDocId) {
         setSelectedDocId(list[0].id);
       }
-      setSchoolBundle(jsonSch.data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat data.");
+      if (schoolJson.success) {
+        setSchoolMeta(buildDocumentMeta(schoolJson.data as SchoolSettingsBundle));
+      }
+
+      const defaults: Record<string, string> = {};
+      for (const f of mod.fields) {
+        defaults[f.key] = "";
+      }
+      setFieldValues((prev) => ({ ...defaults, ...prev }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat modul dokumen.");
     } finally {
       setLoading(false);
     }
-  }, [slug, selectedDocId]);
+  }
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mod?.slug]);
 
-  useEffect(() => {
-    if (!moduleDef) return;
-    const defaults: Record<string, string> = {};
-    for (const f of moduleDef.fields) {
-      if (f.defaultValue) defaults[f.key] = f.defaultValue;
-    }
-    setFieldValues(defaults);
-    setTitle(`${moduleDef.title}`);
-  }, [moduleDef]);
-
-  async function handleSave(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!moduleDef) return;
-    setSavedMsg(false);
-    const res = await fetch("/api/v1/documents", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        moduleSlug: moduleDef.slug,
-        title: title.trim() || moduleDef.title,
-        targetSubject: targetSubject.trim(),
-        documentDate,
-        fields: fieldValues,
-        confidentialNotes: confidentialNotes.trim() || undefined,
-        idempotencyKey: crypto.randomUUID(),
-      }),
-    });
-    const json = await res.json();
-    if (res.ok && json.success) {
-      setSavedMsg(true);
+    if (!mod) return;
+    setSaving(true);
+    const idempotencyKey = crypto.randomUUID();
+    const payload = {
+      moduleSlug: mod.slug,
+      category: mod.category,
+      title: mod.title,
+      targetSubject,
+      documentDate,
+      fields: fieldValues,
+      confidentialNotes: confidentialNotes.trim() || undefined,
+      idempotencyKey,
+    };
+
+    try {
+      const res = await fetch("/api/v1/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!json.success) {
+        throw new Error(json.error?.message || "Gagal menyimpan dokumen.");
+      }
+
       setTargetSubject("");
       setConfidentialNotes("");
+      const cleared: Record<string, string> = {};
+      for (const f of mod.fields) {
+        cleared[f.key] = "";
+      }
+      setFieldValues(cleared);
       setSelectedDocId(json.data.id);
-      await loadData();
+      toast.success("Dokumen resmi berhasil disimpan ke arsip sekolah.");
+      await loadAll();
+    } catch (err) {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        await enqueueOfflineMutation({
+          endpoint: "/api/v1/documents",
+          method: "POST",
+          payload,
+          idempotencyKey,
+        });
+        toast.info("Sedang offline: dokumen masuk antrean sinkronisasi lokal.");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Gagal menyimpan dokumen.");
+      }
+    } finally {
+      setSaving(false);
     }
   }
 
-  if (!moduleDef) {
+  const activeDoc =
+    documents.find((d) => d.id === selectedDocId) ?? documents[0] ?? null;
+
+  const sigLayout = resolveSignatureLayout(mod?.slug ?? "");
+  const isConfidentialDoc = Boolean(
+    mod &&
+      (mod.category === "responsif" ||
+        mod.slug.includes("konseling") ||
+        mod.slug.includes("kasus") ||
+        mod.slug.includes("kunjungan-rumah") ||
+        mod.slug.includes("alih-tangan"))
+  );
+
+  async function handleExportDocx(doc: StoredServiceDocument) {
+    if (!mod || !schoolMeta) return;
+
+    const sectionParagraphs = mod.fields.map((f, idx) => ({
+      heading: `${ROMAN_NUMERALS[idx] ?? idx + 1}. ${f.label}`,
+      body: doc.fields[f.key]?.trim() || "-",
+    }));
+
+    const parentFallback =
+      doc.fields.namaOrtu || doc.fields.orangTua || "Orang Tua / Wali Peserta Didik";
+
+    await exportDocumentToDocx({
+      filename: `${mod.slug}_${doc.targetSubject.replace(/\s+/g, "_")}`,
+      paperSize: schoolMeta.printSettings.paperSize,
+      kop: {
+        agencyLine1: schoolMeta.kop.agencyLine1,
+        agencyLine2: schoolMeta.kop.agencyLine2,
+        schoolName: schoolMeta.kop.schoolName,
+        schoolAddress: schoolMeta.kop.addressLine,
+        schoolContact: schoolMeta.kop.contactLine,
+        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
+      },
+      confidentialStamp: isConfidentialDoc
+        ? "RAHASIA — ARSIP INTERNAL BIMBINGAN DAN KONSELING"
+        : undefined,
+      documentTitle: mod.title.toUpperCase(),
+      documentSubtitle: mod.subtitle,
+      table: {
+        headers: ["Informasi Administrasi Dokumen", "Keterangan Resmi"],
+        rows: [
+          ["Judul Dokumen", mod.title],
+          ["Tanggal Pelaksanaan", formatIndonesianDate(doc.documentDate)],
+          ["Sasaran / Subjek Layanan", doc.targetSubject],
+          ["Guru BK Pelaksana", schoolMeta.signature.counselorName],
+          ["Kategori Administrasi", mod.category.toUpperCase()],
+        ],
+      },
+      paragraphs: sectionParagraphs,
+      signature: {
+        principalTitle: schoolMeta.signature.principalTitle,
+        principalName: schoolMeta.signature.principalName,
+        principalNip: schoolMeta.signature.principalNip,
+        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
+          doc.documentDate
+        )}`,
+        counselorTitle: schoolMeta.signature.counselorTitle,
+        counselorName: schoolMeta.signature.counselorName,
+        counselorIdLabel: schoolMeta.signature.counselorIdLabel,
+        counselorNip: schoolMeta.signature.counselorNip,
+      },
+      signatureLayout: sigLayout,
+      extraSigners:
+        sigLayout === "with_parent"
+          ? { parentName: parentFallback }
+          : sigLayout === "with_supervisor"
+            ? {
+                supervisorTitle: "Kepala Sekolah / Pengawas",
+                supervisorName: schoolMeta.signature.principalName,
+              }
+            : undefined,
+    });
+    toast.success("Berkas .docx dokumen berhasil diunduh.");
+  }
+
+  if (!mod) {
     return (
-      <EmptyState
-        title="Modul dokumen tidak ditemukan"
-        description="Kembali ke Pusat Dokumen RPL untuk memilih salah satu dari 28 modul layanan SMP."
-      />
+      <div className="space-y-4">
+        <PageHeader
+          title="Modul Dokumen Tidak Ditemukan"
+          backHref="/guru/pusat-dokumen"
+          backLabel="Kembali ke Pusat Dokumen"
+        />
+        <ErrorState message="Tautan modul dokumen BK SMP tidak terdaftar pada katalog." />
+      </div>
     );
   }
 
-  if (loading) return <LoadingSkeleton rows={3} />;
-  if (error || !schoolBundle) {
-    return <ErrorState message={error ?? "Gagal memuat."} onRetry={() => void loadData()} />;
-  }
-
-  const docMeta = buildDocumentMeta(schoolBundle);
-  const activeDoc = docs.find((d) => d.id === selectedDocId) ?? docs[0] ?? null;
-
-  const previewFields = activeDoc ? activeDoc.fields : fieldValues;
-  const previewTitle = activeDoc ? activeDoc.title : title || moduleDef.title;
-  const previewSubject = activeDoc ? activeDoc.targetSubject : targetSubject || "Peserta Didik SMP";
-  const previewDate = activeDoc ? activeDoc.documentDate : documentDate;
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Link
-            href="/guru/pusat-dokumen"
-            className="mb-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--brand-primary)] hover:underline"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Kembali ke Pusat Dokumen RPL (28 Modul)
-          </Link>
-          <h1 className="text-2xl font-bold tracking-tight">{moduleDef.title}</h1>
-          <p className="text-sm text-[var(--text-secondary)]">{moduleDef.subtitle}</p>
-        </div>
-      </div>
+      <OfflineStatusBanner />
 
-      {savedMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-semibold text-teal-900">
-          <CheckCircle2 className="h-4 w-4" />
-          Dokumen berhasil disimpan ke arsip terenkripsi dan siap dicetak PDF/Word.
-        </div>
-      )}
+      <PageHeader
+        title={mod.title}
+        description={mod.subtitle}
+        backHref="/guru/pusat-dokumen"
+        backLabel="Kembali ke Pusat Dokumen"
+        badge={isConfidentialDoc ? "Dokumen Rahasia (AES-256)" : mod.category}
+      />
 
-      <div className="grid gap-6 xl:grid-cols-12">
-        <form
-          onSubmit={handleSave}
-          className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 xl:col-span-5"
-        >
-          <h2 className="flex items-center gap-2 text-base font-bold">
-            <Plus className="h-4 w-4 text-[var(--brand-primary)]" />
-            Buat Dokumen Baru
-          </h2>
+      {loading && <LoadingSkeleton rows={3} />}
+      {!loading && error && <ErrorState message={error} onRetry={loadAll} />}
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-medium">Judul Dokumen</span>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
-            />
-          </label>
+      {!loading && !error && (
+        <div className="grid gap-6 xl:grid-cols-12">
+          {/* Kolom Formulir + Arsip */}
+          <div className="min-w-0 space-y-5 xl:col-span-5">
+            <form
+              onSubmit={handleSubmit}
+              className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs"
+            >
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                  <FilePlus2 className="h-4 w-4 text-[var(--brand-primary)]" />
+                  Buat Berita Acara / Laporan Baru
+                </span>
+                {isConfidentialDoc && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                    <Lock className="h-3 w-3" />
+                    Terenkripsi
+                  </span>
+                )}
+              </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium">Sasaran (Siswa / Kelas)</span>
-              <input
-                type="text"
-                required
-                placeholder="Contoh: Kelas VIII-A / Dimas"
-                value={targetSubject}
-                onChange={(e) => setTargetSubject(e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium">Tanggal Dokumen</span>
-              <input
-                type="date"
-                required
-                value={documentDate}
-                onChange={(e) => setDocumentDate(e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
-              />
-            </label>
-          </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">
+                    Sasaran / Subjek (Siswa / Kelas)
+                  </span>
+                  <input
+                    value={targetSubject}
+                    onChange={(e) => setTargetSubject(e.target.value)}
+                    required
+                    placeholder="Contoh: Nama Siswa / Kelas VIII B"
+                    className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
+                  />
+                </label>
 
-          {moduleDef.fields.map((field) => (
-            <label key={field.key} className="flex flex-col gap-1 text-xs">
-              <span className="font-medium">{field.label}</span>
-              {field.type === "textarea" ? (
-                <textarea
-                  rows={3}
-                  required
-                  placeholder={field.placeholder}
-                  value={fieldValues[field.key] ?? ""}
-                  onChange={(e) =>
-                    setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))
-                  }
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2.5 text-sm"
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">
+                    Tanggal Pelaksanaan
+                  </span>
+                  <input
+                    type="date"
+                    value={documentDate}
+                    onChange={(e) => setDocumentDate(e.target.value)}
+                    required
+                    className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
+                  />
+                </label>
+              </div>
+
+              {mod.fields.map((field) => (
+                <label key={field.key} className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">{field.label}</span>
+                  {field.type === "textarea" ? (
+                    <textarea
+                      rows={3}
+                      required
+                      value={fieldValues[field.key] ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((prev) => ({
+                          ...prev,
+                          [field.key]: e.target.value,
+                        }))
+                      }
+                      placeholder={field.placeholder}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      value={fieldValues[field.key] ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((prev) => ({
+                          ...prev,
+                          [field.key]: e.target.value,
+                        }))
+                      }
+                      placeholder={field.placeholder}
+                      className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900"
+                    />
+                  )}
+                </label>
+              ))}
+
+              {isConfidentialDoc && (
+                <label className="flex flex-col gap-1.5 rounded-xl border border-rose-200 bg-rose-50/50 p-3 text-xs">
+                  <span className="flex items-center gap-1 font-bold text-rose-900">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Catatan Klinis Rahasia (Opsional • Tidak Tercetak ke Pihak Luar)
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={confidentialNotes}
+                    onChange={(e) => setConfidentialNotes(e.target.value)}
+                    placeholder="Simpan catatan asesmen sensitif secara terenkripsi..."
+                    className="rounded-lg border border-rose-200 bg-white p-2.5 text-xs text-slate-900"
+                  />
+                </label>
+              )}
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              >
+                {saving ? "Menyimpan..." : "Simpan ke Arsip & Buat Pratinjau Cetak"}
+              </button>
+            </form>
+
+            {/* Daftar Arsip Tersimpan */}
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-xs space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Arsip Tersimpan ({documents.length})
+              </p>
+              {documents.length === 0 ? (
+                <EmptyState
+                  title="Belum ada arsip untuk modul ini"
+                  description="Isi formulir di atas untuk menerbitkan berita acara atau laporan pertama."
                 />
               ) : (
-                <input
-                  type="text"
-                  required
-                  placeholder={field.placeholder}
-                  value={fieldValues[field.key] ?? ""}
-                  onChange={(e) =>
-                    setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))
-                  }
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
-                />
+                <div className="space-y-2">
+                  {documents.map((doc) => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => setSelectedDocId(doc.id)}
+                      className={`w-full rounded-xl border p-3 text-left text-xs transition-all ${
+                        activeDoc?.id === doc.id
+                          ? "border-[var(--brand-primary)] bg-blue-50 text-blue-950 shadow-xs"
+                          : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
+                      }`}
+                    >
+                      <p className="font-bold">{doc.targetSubject}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {formatIndonesianDate(doc.documentDate)}
+                      </p>
+                    </button>
+                  ))}
+                </div>
               )}
-            </label>
-          ))}
-
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-medium">Catatan Rahasia Guru BK (Terenkripsi AES-256-GCM)</span>
-            <textarea
-              rows={2}
-              placeholder="Opsional, tidak ikut dicetak bila bersifat rahasia..."
-              value={confidentialNotes}
-              onChange={(e) => setConfidentialNotes(e.target.value)}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2.5 text-sm"
-            />
-          </label>
-
-          <button
-            type="submit"
-            className="min-h-[44px] w-full rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
-          >
-            Simpan Dokumen
-          </button>
-        </form>
-
-        <section className="space-y-3 xl:col-span-7">
-          {docs.length > 0 && (
-            <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3">
-              <span className="text-xs font-semibold">Arsip Tersimpan:</span>
-              <select
-                value={activeDoc?.id ?? ""}
-                onChange={(e) => setSelectedDocId(e.target.value)}
-                className="min-h-[36px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs"
-              >
-                {docs.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.documentDate} — {d.title} ({d.targetSubject})
-                  </option>
-                ))}
-              </select>
             </div>
-          )}
+          </div>
 
-          <PaperPreview
-            title={moduleDef.title.toUpperCase()}
-            subtitle={`${previewTitle} • Tanggal: ${formatIndonesianDate(previewDate)}`}
-            kop={docMeta.kop}
-            signature={docMeta.signature}
-            initialPaperSize={docMeta.printSettings.paperSize}
-            onExportDocx={async (paperSize, cityAndDate) => {
-              await exportDocumentToDocx({
-                filename: `${moduleDef.slug}_${previewDate}`,
-                paperSize,
-                kop: {
-                  agencyLine1: docMeta.kop.agencyLine1,
-                  agencyLine2: docMeta.kop.agencyLine2,
-                  schoolName: docMeta.kop.schoolName,
-                  schoolAddress: docMeta.kop.addressLine,
-                  schoolContact: docMeta.kop.contactLine,
-                },
-                documentTitle: moduleDef.title.toUpperCase(),
-                documentSubtitle: `Sasaran: ${previewSubject} | Tanggal: ${formatIndonesianDate(previewDate)}`,
-                paragraphs: moduleDef.fields.map((f) => ({
-                  heading: f.label,
-                  body: previewFields[f.key] || "-",
-                })),
-                signature: {
-                  ...docMeta.signature,
-                  cityAndDate,
-                },
-              });
-            }}
-          >
-            <p>
-              <strong>Sasaran / Subjek:</strong> {previewSubject}
-              <br />
-              <strong>Tanggal Pelaksanaan:</strong> {formatIndonesianDate(previewDate)}
-            </p>
-            <table>
-              <tbody>
-                {moduleDef.fields.map((f) => (
-                  <tr key={f.key}>
-                    <th style={{ width: "32%" }}>{f.label}</th>
-                    <td style={{ whiteSpace: "pre-line" }}>{previewFields[f.key] || "-"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </PaperPreview>
-        </section>
-      </div>
+          {/* Kolom Pratinjau Berita Acara Formal */}
+          <div className="min-w-0 xl:col-span-7">
+            {activeDoc && schoolMeta && (
+              <PaperPreview
+                title={mod.title.toUpperCase()}
+                subtitle={mod.subtitle}
+                confidentialStamp={
+                  isConfidentialDoc
+                    ? "RAHASIA — ARSIP INTERNAL BIMBINGAN DAN KONSELING"
+                    : undefined
+                }
+                signatureLayout={sigLayout}
+                extraSigners={
+                  sigLayout === "with_parent"
+                    ? {
+                        parentName:
+                          activeDoc.fields.namaOrtu ||
+                          activeDoc.fields.orangTua ||
+                          "Orang Tua / Wali Peserta Didik",
+                      }
+                    : sigLayout === "with_supervisor"
+                      ? {
+                          supervisorTitle: "Kepala Sekolah / Pengawas",
+                          supervisorName: schoolMeta.signature.principalName,
+                        }
+                      : undefined
+                }
+                kop={schoolMeta.kop}
+                signature={schoolMeta.signature}
+                initialPaperSize={schoolMeta.printSettings.paperSize}
+                onExportDocx={() => handleExportDocx(activeDoc)}
+              >
+                <div className="space-y-4 text-[11.5px] leading-relaxed">
+                  <table className="w-full border-collapse border border-black text-left">
+                    <tbody>
+                      <tr>
+                        <td className="w-[34%] border border-black bg-slate-50 px-2.5 py-1.5 font-bold">
+                          Sasaran / Subjek Layanan
+                        </td>
+                        <td className="border border-black px-2.5 py-1.5 font-semibold">
+                          {activeDoc.targetSubject}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="border border-black bg-slate-50 px-2.5 py-1.5 font-bold">
+                          Hari / Tanggal Pelaksanaan
+                        </td>
+                        <td className="border border-black px-2.5 py-1.5">
+                          {formatIndonesianDate(activeDoc.documentDate)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="border border-black bg-slate-50 px-2.5 py-1.5 font-bold">
+                          Guru BK Pelaksana
+                        </td>
+                        <td className="border border-black px-2.5 py-1.5">
+                          {schoolMeta.signature.counselorName}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <div className="space-y-3">
+                    {mod.fields.map((f, idx) => (
+                      <section key={f.key} className="space-y-1">
+                        <h4 className="font-bold text-slate-900">
+                          {ROMAN_NUMERALS[idx] ?? idx + 1}. {f.label}
+                        </h4>
+                        <div className="border-l-2 border-slate-300 pl-3 text-justify">
+                          {(activeDoc.fields[f.key] || "-")
+                            .split("\n")
+                            .map((line, lIdx) => (
+                              <p key={lIdx}>{line}</p>
+                            ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </div>
+              </PaperPreview>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

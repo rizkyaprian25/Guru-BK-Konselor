@@ -6,12 +6,15 @@ import type { CounselorProfile, NetriSchool, SchoolBkProfile } from "@/contracts
 import { compressLogoToWebpDataUri } from "@/core/documents/image-compressor";
 import { buildDocumentMeta } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
+import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
 type TabKey = "guru" | "sekolah" | "kepsek" | "kop";
 
 // Halaman pengaturan Data Guru BK, Info Sekolah (dari Netri), Kepala Sekolah, & Kop Surat A4/F4
 export default function GuruSekolahPage() {
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<TabKey>("guru");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +75,7 @@ export default function GuruSekolahPage() {
       const json = await res.json();
       if (!json.success) throw new Error(json.error?.message ?? "Gagal menyimpan.");
       setNotice("Pengaturan kop surat, guru BK, dan format cetak berhasil disimpan.");
+      toast.success("Pengaturan sekolah dan profil Guru BK tersimpan.");
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Gagal menyimpan data.");
     } finally {
@@ -93,13 +97,10 @@ export default function GuruSekolahPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Sekolah, Guru BK &amp; Kop Surat</h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Identitas sekolah ditarik otomatis dari Netri SMS; pengaturan kop &amp; tanda tangan
-          otomatis diterapkan ke seluruh dokumen PDF &amp; Word.
-        </p>
-      </div>
+      <PageHeader
+        title="Sekolah, Guru BK & Kop Surat"
+        description="Identitas sekolah ditarik otomatis dari Netri SMS; pengaturan kop dua logo dan tanda tangan otomatis diterapkan ke seluruh dokumen PDF & Word."
+      />
 
       {/* Navigasi 4 Tab */}
       <div className="flex flex-wrap gap-2 border-b border-[var(--border-subtle)] pb-2">
@@ -125,8 +126,8 @@ export default function GuruSekolahPage() {
       </div>
 
       {notice && (
-        <div className="flex items-center gap-2 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-xs font-semibold text-teal-900 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           <span>{notice}</span>
         </div>
       )}
@@ -190,8 +191,8 @@ export default function GuruSekolahPage() {
 
         {activeTab === "sekolah" && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2 rounded-xl bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-secondary)]">
-              Data pokok sekolah berikut dibaca langsung (*read-only*) dari Adapter View Netri SMS.
+            <div className="sm:col-span-2 rounded-xl bg-slate-100 p-3 text-xs text-slate-600">
+              Data pokok sekolah berikut dibaca secara otomatis dari Netri SMS (read-only).
             </div>
             <div>
               <div className="text-xs text-[var(--text-secondary)]">Nama Sekolah</div>

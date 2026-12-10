@@ -56,27 +56,46 @@ function EvaluationFormContent() {
   }
 
   return (
-    <div className="mx-auto min-h-screen max-w-2xl px-4 py-8">
-      <Link
-        href="/"
-        className="mb-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Beranda
-      </Link>
+    <div className="mx-auto min-h-screen max-w-2xl px-4 py-8 text-slate-900">
+      <div className="mb-4 flex items-center justify-between">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[var(--brand-primary)]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Beranda Sekolah
+        </Link>
+        <div className="flex items-center gap-2">
+          <img
+            src="/logos/logo-kab-bogor.webp"
+            alt="Logo Pemkab Bogor"
+            className="h-7 w-7 object-contain"
+          />
+          <img
+            src="/logos/logo-smpn3-cibungbulang.webp"
+            alt="Logo SMPN 3 Cibungbulang"
+            className="h-7 w-7 object-contain"
+          />
+        </div>
+      </div>
 
-      <section className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 sm:p-8">
-        <h1 className="text-2xl font-bold tracking-tight">Angket Penilaian Layanan BK SMP</h1>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">
+      <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--brand-primary)]">
+          SMP Negeri 3 Cibungbulang
+        </div>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
+          Angket Penilaian Layanan Bimbingan &amp; Konseling
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
           Umpan balik dari peserta didik, orang tua/wali, serta kepala sekolah dan guru sangat
-          membantu peningkatan kualitas layanan BK.
+          membantu peningkatan mutu pelayanan BK di sekolah.
         </p>
 
         {submitted ? (
-          <div className="mt-6 rounded-2xl border border-teal-300 bg-teal-50 p-6 text-center text-teal-900">
-            <CheckCircle2 className="mx-auto h-10 w-10 text-teal-700" />
+          <div className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center text-emerald-900">
+            <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
             <h2 className="mt-3 text-lg font-bold">Penilaian Berhasil Dikirim</h2>
-            <p className="mt-1 text-sm">
+            <p className="mt-1 text-sm text-emerald-800">
               Terima kasih atas partisipasi Anda. Hasil langsung masuk ke rekap evaluasi Guru BK.
             </p>
           </div>
@@ -84,11 +103,11 @@ function EvaluationFormContent() {
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1 text-xs">
-                <span className="font-semibold">Peran Penilai</span>
+                <span className="font-semibold text-slate-700">Peran Penilai</span>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value as EvaluationRole)}
-                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm"
+                  className="min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
                 >
                   <option value="siswa">Peserta Didik SMP</option>
                   <option value="orang_tua">Orang Tua / Wali Murid</option>
@@ -97,14 +116,16 @@ function EvaluationFormContent() {
               </label>
 
               <label className="flex flex-col gap-1 text-xs">
-                <span className="font-semibold">Identitas / Kelas (Boleh Inisial)</span>
+                <span className="font-semibold text-slate-700">
+                  Identitas / Kelas (Boleh Inisial)
+                </span>
                 <input
                   type="text"
                   required
-                  placeholder="Contoh: Wali Murid VIII-A / Guru IPA"
+                  placeholder="Contoh: Wali Murid 8A / Guru IPA"
                   value={respondentLabel}
                   onChange={(e) => setRespondentLabel(e.target.value)}
-                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm"
+                  className="min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
                 />
               </label>
             </div>
@@ -112,13 +133,13 @@ function EvaluationFormContent() {
             {QUESTIONS.map((q, idx) => (
               <fieldset
                 key={q.key}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4"
+                className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
               >
-                <legend className="px-1 text-xs font-bold text-[var(--brand-primary)]">
+                <legend className="px-1.5 text-xs font-bold text-[var(--brand-primary)]">
                   Pernyataan {idx + 1}
                 </legend>
-                <p className="text-sm font-medium">{q.label}</p>
-                <div className="mt-3 grid grid-cols-4 gap-2 text-xs">
+                <p className="text-sm font-medium text-slate-900">{q.label}</p>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
                   {[
                     { val: 1, text: "1 - Kurang" },
                     { val: 2, text: "2 - Cukup" },
@@ -129,8 +150,8 @@ function EvaluationFormContent() {
                       key={opt.val}
                       className={`flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl border px-2 text-center font-semibold ${
                         scores[q.key] === opt.val
-                          ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]"
-                          : "border-[var(--border-subtle)] bg-[var(--surface-card)]"
+                          ? "border-[var(--brand-primary)] bg-blue-50 text-[var(--brand-primary)]"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                       }`}
                     >
                       <input
@@ -148,13 +169,15 @@ function EvaluationFormContent() {
             ))}
 
             <label className="flex flex-col gap-1 text-xs">
-              <span className="font-semibold">Saran &amp; Harapan untuk Layanan BK</span>
+              <span className="font-semibold text-slate-700">
+                Saran &amp; Harapan untuk Layanan BK
+              </span>
               <textarea
                 rows={3}
                 placeholder="Tuliskan masukan Anda..."
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3 text-sm"
+                className="rounded-xl border border-slate-300 bg-slate-50 p-3 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
               />
             </label>
 
@@ -175,7 +198,7 @@ function EvaluationFormContent() {
 // Halaman publik multi-peran dengan Suspense boundary untuk useSearchParams
 export default function FormPenilaianPublicPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center text-sm">Memuat formulir...</div>}>
+    <Suspense fallback={<div className="p-8 text-center text-sm text-slate-600">Memuat formulir...</div>}>
       <EvaluationFormContent />
     </Suspense>
   );

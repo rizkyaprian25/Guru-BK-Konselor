@@ -38,7 +38,8 @@ export function getNextEscalationLevel(current: EscalationLevel): EscalationLeve
   return ESCALATION_ORDER[idx + 1];
 }
 
-// Membuat nomor surat dinas BK otomatis, contoh: "004/SP1-BK/VIII/2026"
+// Membuat nomor surat dinas BK resmi Kemendikbud otomatis
+// Contoh: "421.3/004/SP1-BK/SMPN3/VIII/2026"
 export function generateLetterNumber(
   letterType: WarningLetterType,
   sequenceNumber: number,
@@ -62,5 +63,5 @@ export function generateLetterNumber(
   const monthIdx = Math.max(0, Math.min(11, Number.parseInt(monthStr, 10) - 1));
   const paddedSeq = String(Math.max(1, sequenceNumber)).padStart(3, "0");
 
-  return `${paddedSeq}/${LETTER_PREFIX_CODE[letterType]}/${romanMonths[monthIdx]}/${yearStr}`;
+  return `421.3/${paddedSeq}/${LETTER_PREFIX_CODE[letterType]}/SMPN3/${romanMonths[monthIdx]}/${yearStr}`;
 }

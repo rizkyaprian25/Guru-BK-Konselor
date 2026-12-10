@@ -1,171 +1,290 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Copy, Check, Search } from "lucide-react";
-import type { NetriClass, NetriStudent } from "@/contracts";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileBadge2,
+  Search,
+} from "lucide-react";
+import type { NetriAttendanceAlert, NetriClass, NetriStudent } from "@/contracts";
+import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
-// Halaman Kelas & Siswa dari Netri SMS (tanpa input ulang manual atau buat kode kelas)
+const PAGE_SIZE = 45;
+
+// Halaman Daftar Kelas & 884 Siswa dari Netri SMS (Paginasi & Pencarian Server-Side)
 export default function GuruSiswaPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [classes, setClasses] = useState<NetriClass[]>([]);
   const [students, setStudents] = useState<NetriStudent[]>([]);
+  const [totalStudents, setTotalStudents] = useState(0);
+  const [page, setPage] = useState(1);
   const [respondedIds, setRespondedIds] = useState<Set<string>>(new Set());
+  const [alertsMap, setAlertsMap] = useState<Map<string, NetriAttendanceAlert>>(new Map());
   const [selectedClassId, setSelectedClassId] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [copied, setCopied] = useState(false);
 
-  const loadStudents = useCallback(async (classId?: string) => {
+  // Debounce pencarian agar tidak memboroskan request ke Supabase
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setPage(1);
+      setDebouncedSearch(searchInput.trim());
+    }, 260);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  // Muat ringkasan kelas, radar absensi, dan responden IMU-PD sekali di awal
+  useEffect(() => {
+    Promise.all([fetch("/api/v1/netri/overview"), fetch("/api/v1/assessments/imupd")])
+      .then(async ([ovRes, imuRes]) => {
+        const [ovJson, imuJson] = await Promise.all([ovRes.json(), imuRes.json()]);
+        if (ovJson.success) {
+          setClasses(ovJson.data.classes);
+          const map = new Map<string, NetriAttendanceAlert>();
+          for (const a of ovJson.data.attendanceAlerts as NetriAttendanceAlert[]) {
+            map.set(a.studentId, a);
+          }
+          setAlertsMap(map);
+        }
+        if (imuJson.success) {
+          setRespondedIds(
+            new Set(
+              (imuJson.data.responses as Array<{ studentId: string }>).map(
+                (r) => r.studentId
+              )
+            )
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const loadStudents = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const qs = classId ? `?classId=${encodeURIComponent(classId)}` : "";
-      const [ovRes, stRes, imuRes] = await Promise.all([
-        fetch("/api/v1/netri/overview"),
-        fetch(`/api/v1/netri/students${qs}`),
-        fetch("/api/v1/assessments/imupd"),
-      ]);
-      const [ovJson, stJson, imuJson] = await Promise.all([
-        ovRes.json(),
-        stRes.json(),
-        imuRes.json(),
-      ]);
+      const params = new URLSearchParams();
+      params.set("page", String(page));
+      params.set("limit", String(PAGE_SIZE));
+      if (selectedClassId) params.set("classId", selectedClassId);
+      if (debouncedSearch) params.set("search", debouncedSearch);
 
-      if (!ovJson.success || !stJson.success) {
-        throw new Error("Gagal mengambil daftar kelas & siswa Netri.");
+      const stRes = await fetch(`/api/v1/netri/students?${params.toString()}`);
+      const stJson = await stRes.json();
+
+      if (!stJson.success) {
+        throw new Error(stJson.error?.message ?? "Gagal mengambil daftar siswa Netri.");
       }
 
-      setClasses(ovJson.data.classes);
       setStudents(stJson.data.items);
-      if (imuJson.success) {
-        const ids = new Set<string>(
-          (imuJson.data.responses as Array<{ studentId: string }>).map((r) => r.studentId)
-        );
-        setRespondedIds(ids);
-      }
+      setTotalStudents(stJson.data.total ?? stJson.data.items.length);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat data siswa.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page, selectedClassId, debouncedSearch]);
 
   useEffect(() => {
-    void loadStudents(selectedClassId || undefined);
-  }, [loadStudents, selectedClassId]);
+    void loadStudents();
+  }, [loadStudents]);
 
   async function copyStudentPortalLink() {
     const url = `${window.location.origin}/akses-siswa`;
     await navigator.clipboard.writeText(url);
     setCopied(true);
+    toast.success("Tautan Portal Siswa berhasil disalin.");
     setTimeout(() => setCopied(false), 2000);
   }
 
-  const filtered = students.filter((s) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return s.fullName.toLowerCase().includes(q) || s.nisn.includes(q);
-  });
+  const totalPages = Math.max(1, Math.ceil(totalStudents / PAGE_SIZE));
+  const startRow = totalStudents === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const endRow = Math.min(page * PAGE_SIZE, totalStudents);
+  const selectedClassObj = classes.find((c) => c.id === selectedClassId);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Kelas &amp; Siswa (Netri SMS)</h1>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Master data rombel VII–IX dan biodata siswa tersinkron otomatis dari Netri.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void copyStudentPortalLink()}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
-        >
-          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-          {copied ? "Tautan Disalin!" : "Salin Tautan Portal Siswa"}
-        </button>
-      </div>
+      <PageHeader
+        title="Kelas & Daftar Peserta Didik"
+        description="Data pokok siswa (NIS, Nama, Jenis Kelamin, Kelas, dan Pantauan Absensi) disinkronkan langsung dari Netri SMS tanpa duplikasi."
+        badge={`${totalStudents} Siswa Terdata`}
+        actions={
+          <button
+            type="button"
+            onClick={() => void copyStudentPortalLink()}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+          >
+            {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            {copied ? "Tautan Disalin" : "Salin Tautan Portal Siswa"}
+          </button>
+        }
+      />
 
-      {/* Filter Kelas & Pencarian */}
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
+      {/* Bar Filter Kelas & Pencarian Server */}
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
         <select
+          aria-label="Filter Kelas"
           value={selectedClassId}
-          onChange={(e) => setSelectedClassId(e.target.value)}
-          className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm"
+          onChange={(e) => {
+            setPage(1);
+            setSelectedClassId(e.target.value);
+          }}
+          className="min-h-[42px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-medium text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
         >
-          <option value="">Semua Kelas (VII–IX)</option>
+          <option value="">Semua Kelas ({classes.length} Rombel)</option>
           {classes.map((cls) => (
             <option key={cls.id} value={cls.id}>
-              Kelas {cls.name} (Wali: {cls.homeroomTeacherName ?? "-"})
+              Kelas {cls.name} ({cls.studentCount} siswa) — Wali: {cls.homeroomTeacherName ?? "-"}
             </option>
           ))}
         </select>
 
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--text-secondary)]" />
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
           <input
             type="text"
-            placeholder="Cari nama atau NISN siswa..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="min-h-[42px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-9 pr-3 text-sm"
+            placeholder="Cari nama lengkap atau NIS di seluruh kelas..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
           />
         </div>
       </div>
 
+      {selectedClassObj && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2.5 text-xs text-blue-950">
+          <span>
+            <strong>Kelas {selectedClassObj.name}</strong> • Wali Kelas:{" "}
+            <strong>{selectedClassObj.homeroomTeacherName ?? "Belum ditetapkan"}</strong>
+          </span>
+          <span className="font-semibold">{selectedClassObj.studentCount} Peserta Didik Aktif</span>
+        </div>
+      )}
+
       {loading ? (
         <LoadingSkeleton rows={3} />
       ) : error ? (
-        <ErrorState message={error} onRetry={() => void loadStudents(selectedClassId || undefined)} />
-      ) : filtered.length === 0 ? (
+        <ErrorState message={error} onRetry={() => void loadStudents()} />
+      ) : students.length === 0 ? (
         <EmptyState
-          title="Tidak ada data siswa yang cocok"
-          description="Ubah filter kelas atau kata kunci pencarian nama/NISN."
+          title="Tidak ada peserta didik yang cocok"
+          description="Ubah pilihan kelas atau kata kunci pencarian nama/NIS."
         />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)]">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-[var(--border-subtle)] text-xs uppercase text-[var(--text-secondary)]">
-                <th className="px-4 py-3">NIS / NISN</th>
-                <th className="px-4 py-3">Nama Lengkap</th>
-                <th className="px-4 py-3">L/P</th>
-                <th className="px-4 py-3">Kelas</th>
-                <th className="px-4 py-3">Orang Tua / Wali</th>
-                <th className="px-4 py-3">Status IMU-PD</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {filtered.map((s) => {
-                const filled = respondedIds.has(s.id);
-                return (
-                  <tr key={s.id}>
-                    <td className="px-4 py-3 font-mono text-xs">
-                      {s.nis ?? "-"} / {s.nisn}
-                    </td>
-                    <td className="px-4 py-3 font-semibold">{s.fullName}</td>
-                    <td className="px-4 py-3">{s.gender}</td>
-                    <td className="px-4 py-3">{s.className}</td>
-                    <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
-                      {s.parentName ?? "-"} ({s.parentPhone ?? "-"})
-                    </td>
-                    <td className="px-4 py-3">
-                      {filled ? (
-                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                          Sudah Mengisi
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]">
-                          Belum Mengisi
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+                  <th className="px-4 py-3">No</th>
+                  <th className="px-4 py-3">NIS</th>
+                  <th className="px-4 py-3">Nama Lengkap</th>
+                  <th className="px-4 py-3 text-center">L/P</th>
+                  <th className="px-4 py-3">Kelas</th>
+                  <th className="px-4 py-3">Kehadiran Netri</th>
+                  <th className="px-4 py-3">Asesmen IMU-PD</th>
+                  <th className="px-4 py-3 text-right">Rapor BK</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {students.map((s, idx) => {
+                  const filled = respondedIds.has(s.id);
+                  const alert = alertsMap.get(s.id);
+                  return (
+                    <tr key={s.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 text-xs tabular-nums text-slate-500">
+                        {startRow + idx}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">
+                        {s.nis ?? s.nisn}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        {s.fullName}
+                      </td>
+                      <td className="px-4 py-3 text-center text-xs font-medium text-slate-600">
+                        {s.gender}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-700">
+                        {s.className}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {alert ? (
+                          <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-700">
+                            {alert.alfaCount}x Alfa • {alert.lateCount}x Telat
+                          </span>
+                        ) : (
+                          <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
+                            Terpantau Baik
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {filled ? (
+                          <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
+                            Sudah Mengisi
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                            Belum Mengisi
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <Link
+                          href={`/guru/rapor-bk?studentId=${encodeURIComponent(s.id)}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[var(--brand-primary)] hover:bg-blue-50"
+                        >
+                          <FileBadge2 className="h-3.5 w-3.5" />
+                          Profil
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Kontrol Paginasi */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+            <span>
+              Menampilkan <strong>{startRow}–{endRow}</strong> dari{" "}
+              <strong>{totalStudents}</strong> siswa
+            </span>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Sebelumnya
+              </button>
+              <span className="px-2 font-semibold text-slate-800 tabular-nums">
+                Halaman {page} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Berikutnya
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

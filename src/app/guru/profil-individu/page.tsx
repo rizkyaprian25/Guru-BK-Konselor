@@ -5,6 +5,7 @@ import { Eye, X } from "lucide-react";
 import type { ImuPdAnalysisResult, ImuPdItem } from "@/contracts";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
+import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
 
 interface IndividualProfileRow {
@@ -22,13 +23,13 @@ interface IndividualProfileRow {
 function getUrgencyBadgeClass(level: string): string {
   switch (level) {
     case "sangat_segera":
-      return "bg-red-500/15 text-red-700 dark:text-red-300";
+      return "border border-rose-200 bg-rose-50 text-rose-700";
     case "segera":
-      return "bg-amber-500/15 text-amber-700 dark:text-amber-300";
+      return "border border-amber-200 bg-amber-50 text-amber-800";
     case "kurang_segera":
-      return "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+      return "border border-sky-200 bg-sky-50 text-sky-800";
     default:
-      return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+      return "border border-emerald-200 bg-emerald-50 text-emerald-700";
   }
 }
 
@@ -81,18 +82,15 @@ export default function GuruProfilIndividuPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Profil Individu Siswa (IMU-PD)</h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Skoring otomatis 4 bidang (Pribadi, Sosial, Belajar, Karir) &amp; skala prioritas
-          layanan rahasia.
-        </p>
-      </div>
+      <PageHeader
+        title="Profil Individu Siswa (IMU-PD)"
+        description="Skoring otomatis 4 bidang (Pribadi, Sosial, Belajar, Karir) serta skala prioritas layanan rahasia BK."
+      />
 
       {responses.length === 0 ? (
         <EmptyState
           title="Belum ada siswa yang mengisi IMU-PD"
-          description="Arahkan siswa membuka Portal Siswa (/akses-siswa) menggunakan NISN dan Tanggal Lahir."
+          description="Bagikan tautan Portal Siswa (/akses-siswa) agar peserta didik kelas VII–IX dapat masuk memakai Kelas dan NIS."
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">

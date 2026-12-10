@@ -1,430 +1,933 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, FileWarning, Plus } from "lucide-react";
-import type { EscalationLevel, NetriStudent, WarningLetterType } from "@/contracts";
+import { useEffect, useMemo, useState } from "react";
+import { FileWarning, Plus, ShieldAlert, TrendingUp } from "lucide-react";
+import type {
+  EscalationLevel,
+  NetriClass,
+  NetriStudent,
+  WarningLetterType,
+} from "@/contracts";
+import type { DecryptedCaseRecord, StoredWarningLetter } from "@/core/data/bk-store";
+import { enqueueOfflineMutation } from "@/core/offline/idb-queue";
+import {
+  buildDocumentMeta,
+  formatIndonesianDate,
+  type SchoolSettingsBundle,
+} from "@/core/documents/kop-helper";
+import {
+  PaperPreview,
+  type DocumentSignatureLayout,
+  type LetterMetaItem,
+} from "@/components/documents/paper-preview";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
-import { buildDocumentMeta, formatIndonesianDate, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
-import { getEscalationLabel } from "@/core/domain/escalation-sp";
-import { PaperPreview } from "@/components/documents/paper-preview";
-import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { PageHeader } from "@/components/ui/page-header";
+import { StudentPicker } from "@/components/ui/student-picker";
+import { useToast } from "@/components/ui/toast-provider";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  OfflineStatusBanner,
+} from "@/components/ui/screen-states";
 
-interface CaseRow {
-  id: string;
-  studentId: string;
-  studentName: string;
-  classId: string;
-  className: string;
-  incidentDate: string;
-  caseCategory: string;
-  chronology: string;
-  escalationLevel: EscalationLevel;
-  followUpStatus: string;
-}
-
-interface LetterRow {
-  id: string;
-  caseRecordId: string;
-  studentId: string;
-  studentName: string;
-  className: string;
-  parentName: string | null;
-  letterType: WarningLetterType;
-  letterNumber: string;
-  issuedDate: string;
-  appointmentDatetime: string | null;
-  reasonSummary: string;
-}
-
-const LETTER_TITLE_MAP: Record<WarningLetterType, string> = {
-  surat_perjanjian: "SURAT PERJANJIAN PEMBINAAN PESERTA DIDIK",
-  sp1: "SURAT PERINGATAN PERTAMA (SP 1)",
-  sp2: "SURAT PERINGATAN KEDUA (SP 2)",
-  sp3: "SURAT PERINGATAN KETIGA (SP 3)",
-  panggilan_ortu: "SURAT PANGGILAN ORANG TUA / WALI MURID",
+const ESCALATION_LABELS: Record<EscalationLevel, string> = {
+  pembinaan_lisan: "1. Pembinaan Lisan",
+  surat_perjanjian: "2. Surat Perjanjian",
+  sp1: "3. SP 1",
+  sp2: "4. SP 2",
+  sp3: "5. SP 3",
 };
 
-// Modul Catatan Kasus Non-Poin & Generator Surat Peringatan (SP1/2/3) + Panggilan Orang Tua
-export default function GuruKasusPage() {
+const LETTER_TYPE_LABELS: Record<WarningLetterType, string> = {
+  panggilan_ortu: "Surat Panggilan Orang Tua / Wali",
+  surat_perjanjian: "Surat Perjanjian Peserta Didik",
+  sp1: "Surat Peringatan I (SP 1)",
+  sp2: "Surat Peringatan II (SP 2)",
+  sp3: "Surat Peringatan III (SP 3)",
+};
+
+interface LetterTemplateData {
+  title: string;
+  subtitle: string;
+  hal: string;
+  signatureLayout: DocumentSignatureLayout;
+  extraSigners?: {
+    studentName?: string;
+    parentName?: string;
+  };
+  tembusan?: string[];
+  paragraphs: Array<{ heading?: string; body: string }>;
+  table: { headers: string[]; rows: string[][] };
+}
+
+function buildOfficialLetterContent(letter: StoredWarningLetter): LetterTemplateData {
+  const issuedStr = formatIndonesianDate(letter.issuedDate);
+  const nisDisplay = letter.studentNis || "Terdaftar di Netri SMS";
+  const parentDisplay =
+    letter.parentName?.trim() || `Orang Tua / Wali dari ${letter.studentName}`;
+  const addressDisplay =
+    letter.parentAddress?.trim() || "Kecamatan Cibungbulang, Kabupaten Bogor";
+
+  const identityRows: string[][] = [
+    ["Nama Peserta Didik", letter.studentName],
+    ["Nomor Induk Siswa (NIS)", nisDisplay],
+    ["Kelas", letter.className],
+    ["Tanggal Diterbitkan", issuedStr],
+  ];
+
+  if (letter.letterType === "panggilan_ortu") {
+    const apptDate = letter.appointmentDatetime
+      ? new Intl.DateTimeFormat("id-ID", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }).format(new Date(letter.appointmentDatetime))
+      : issuedStr;
+    const apptTime = letter.appointmentDatetime
+      ? new Intl.DateTimeFormat("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(new Date(letter.appointmentDatetime)) + " WIB"
+      : "09.00 WIB s.d. selesai";
+    const apptLocation =
+      letter.appointmentLocation?.trim() ||
+      "Ruang Bimbingan dan Konseling SMP Negeri 3 Cibungbulang";
+
+    return {
+      title: "SURAT PANGGILAN ORANG TUA / WALI PESERTA DIDIK",
+      subtitle: "Undangan Konsultasi Pendidikan & Pembinaan Bersama",
+      hal: "Undangan Pertemuan Orang Tua / Wali Peserta Didik",
+      signatureLayout: "standard",
+      paragraphs: [
+        {
+          body: `Kepada Yth. Bapak/Ibu ${parentDisplay} (${addressDisplay}), di tempat.`,
+        },
+        {
+          body: "Dengan hormat, dalam rangka sinergi pembinaan perkembangan akademik, karakter, dan kehadiran peserta didik di SMP Negeri 3 Cibungbulang (pendekatan pembinaan edukatif tanpa sistem poin pelanggaran), kami mengundang Bapak/Ibu untuk hadir pada:",
+        },
+        {
+          heading: "Pokok Pembahasan & Keperluan Pertemuan",
+          body: letter.reasonSummary,
+        },
+        {
+          body: "Mengingat pentingnya hal tersebut demi kebaikan dan kelancaran belajar putra/putri Bapak/Ibu, kami sangat mengharapkan kehadiran Bapak/Ibu tepat pada waktunya. Atas perhatian dan kerja samanya, kami ucapkan terima kasih.",
+        },
+      ],
+      table: {
+        headers: ["Rincian Data & Jadwal Pertemuan", "Keterangan Resmi"],
+        rows: [
+          ...identityRows,
+          ["Nama Orang Tua / Wali", parentDisplay],
+          ["Hari / Tanggal Pertemuan", apptDate],
+          ["Waktu Pertemuan", apptTime],
+          ["Tempat Pertemuan", apptLocation],
+        ],
+      },
+      tembusan: ["Wali Kelas Terkait", "Arsip Bimbingan dan Konseling"],
+    };
+  }
+
+  if (letter.letterType === "surat_perjanjian") {
+    return {
+      title: "SURAT PERJANJIAN PEMBINAAN PESERTA DIDIK",
+      subtitle: "Komitmen Perbaikan Perilaku & Kedisiplinan Berbasis Edukatif (Non-Poin)",
+      hal: "Surat Perjanjian Pembinaan Peserta Didik",
+      signatureLayout: "four_party",
+      extraSigners: {
+        studentName: letter.studentName,
+        parentName: parentDisplay,
+      },
+      paragraphs: [
+        {
+          body: "Pada hari ini, dengan penuh kesadaran dan tanggung jawab bersama antara peserta didik, orang tua/wali, serta pihak sekolah melalui layanan Bimbingan dan Konseling SMP Negeri 3 Cibungbulang, disepakati komitmen pembinaan berikut:",
+        },
+        {
+          heading: "Latar Belakang & Catatan Pembinaan",
+          body: letter.reasonSummary,
+        },
+        {
+          heading: "Pasal-Pasal Komitmen Peserta Didik",
+          body: "1. Peserta didik bersedia mengikuti program pendampingan dan konseling terjadwal bersama Guru BK dan Wali Kelas.\n2. Peserta didik berkomitmen menaati tata tertib SMP Negeri 3 Cibungbulang, menjaga kehadiran, serta tidak mengulangi perilaku yang menghambat proses belajar.\n3. Orang tua/wali bersedia memantau perkembangan putra/putrinya di rumah dan menjalin komunikasi berkala dengan sekolah.\n4. Apabila di kemudian hari diperlukan pendampingan lanjutan, sekolah akan menempuh langkah pembinaan berjenjang sesuai Permendikbud No. 111 Tahun 2014.",
+        },
+      ],
+      table: {
+        headers: ["Identitas Pihak Terkait", "Keterangan"],
+        rows: [
+          ...identityRows,
+          ["Nama Orang Tua / Wali", parentDisplay],
+          ["Alamat Orang Tua / Wali", addressDisplay],
+        ],
+      },
+      tembusan: ["Wali Kelas Terkait", "Orang Tua / Wali Peserta Didik", "Arsip BK"],
+    };
+  }
+
+  const spLevelLabel =
+    letter.letterType === "sp1"
+      ? "I (PERTAMA)"
+      : letter.letterType === "sp2"
+        ? "II (KEDUA)"
+        : "III (KETIGA)";
+
+  return {
+    title: `SURAT PERINGATAN ${spLevelLabel}`,
+    subtitle: "Pembinaan Kedisiplinan & Pendampingan Khusus (Non-Poin)",
+    hal: `Pemberitahuan Pembinaan Khusus — Surat Peringatan ${spLevelLabel}`,
+    signatureLayout: "standard",
+    paragraphs: [
+      {
+        body: `Kepada Yth. Bapak/Ibu ${parentDisplay} (${addressDisplay}), di tempat.`,
+      },
+      {
+        body: `Berdasarkan catatan layanan Bimbingan dan Konseling serta koordinasi bersama Wali Kelas di SMP Negeri 3 Cibungbulang, dengan ini sekolah menyampaikan Surat Peringatan ${spLevelLabel} kepada peserta didik yang identitasnya tercantum pada tabel di bawah ini.`,
+      },
+      {
+        heading: "Dasar Pertimbangan & Ringkasan Permasalahan",
+        body: letter.reasonSummary,
+      },
+      {
+        heading: "Tindak Lanjut Pembinaan",
+        body: "SMP Negeri 3 Cibungbulang menerapkan pendekatan pembinaan edukatif dan pemulihan karakter (tanpa sistem poin pelanggaran). Peserta didik diwajibkan mengikuti sesi konseling tindak lanjut bersama Guru BK, dan orang tua/wali diharapkan turut mendampingi perbaikan perilaku selama masa pemantauan berlangsung.",
+      },
+    ],
+    table: {
+      headers: ["Identitas Peserta Didik", "Keterangan"],
+      rows: [
+        ...identityRows,
+        ["Tingkat Pembinaan", `Surat Peringatan ${spLevelLabel}`],
+        ["Nama Orang Tua / Wali", parentDisplay],
+      ],
+    },
+    tembusan: [
+      "Wali Kelas terkait",
+      "Orang Tua / Wali Peserta Didik",
+      "Arsip Bimbingan dan Konseling",
+    ],
+  };
+}
+
+export default function KasusSuratPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [cases, setCases] = useState<CaseRow[]>([]);
-  const [letters, setLetters] = useState<LetterRow[]>([]);
-  const [students, setStudents] = useState<NetriStudent[]>([]);
-  const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
+  const [classes, setClasses] = useState<NetriClass[]>([]);
+  const [cases, setCases] = useState<DecryptedCaseRecord[]>([]);
+  const [letters, setLetters] = useState<StoredWarningLetter[]>([]);
+  const [schoolMeta, setSchoolMeta] = useState<ReturnType<typeof buildDocumentMeta> | null>(
+    null
+  );
   const [selectedLetterId, setSelectedLetterId] = useState<string>("");
 
-  const [studentId, setStudentId] = useState("");
-  const [incidentDate, setIncidentDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [caseCategory, setCaseCategory] = useState("Ketidakhadiran / Tata Tertib");
+  // State form catat kasus
+  const [caseStudent, setCaseStudent] = useState<NetriStudent | null>(null);
+  const [incidentDate, setIncidentDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [caseCategory, setCaseCategory] = useState("Kehadiran & Kedisiplinan");
   const [chronology, setChronology] = useState("");
-  const [escalationLevel, setEscalationLevel] = useState<EscalationLevel>("pembinaan_lisan");
+  const [escalationLevel, setEscalationLevel] =
+    useState<EscalationLevel>("pembinaan_lisan");
+  const [savingCase, setSavingCase] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  // State form terbit surat
+  const [caseRecordId, setCaseRecordId] = useState("");
+  const [letterStudent, setLetterStudent] = useState<NetriStudent | null>(null);
+  const [letterType, setLetterType] = useState<WarningLetterType>("panggilan_ortu");
+  const [issuedDate, setIssuedDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [appointmentLocal, setAppointmentLocal] = useState("");
+  const [appointmentLocation, setAppointmentLocation] = useState(
+    "Ruang Bimbingan dan Konseling SMP Negeri 3 Cibungbulang"
+  );
+  const [parentName, setParentName] = useState("");
+  const [parentAddress, setParentAddress] = useState("");
+  const [reasonSummary, setReasonSummary] = useState("");
+  const [savingLetter, setSavingLetter] = useState(false);
+
+  async function loadAll() {
     setLoading(true);
     setError(null);
     try {
-      const [caseRes, stRes, schRes] = await Promise.all([
+      const [overviewRes, casesRes, schoolRes] = await Promise.all([
+        fetch("/api/v1/netri/overview"),
         fetch("/api/v1/cases"),
-        fetch("/api/v1/netri/students?limit=50"),
         fetch("/api/v1/school"),
       ]);
-      const [caseJson, stJson, schJson] = await Promise.all([
-        caseRes.json(),
-        stRes.json(),
-        schRes.json(),
+      const [overviewJson, casesJson, schoolJson] = await Promise.all([
+        overviewRes.json(),
+        casesRes.json(),
+        schoolRes.json(),
       ]);
-      if (!caseJson.success || !stJson.success || !schJson.success) {
-        throw new Error("Gagal memuat data kasus dan surat peringatan.");
+
+      if (!casesJson.success) {
+        throw new Error(casesJson.error?.message || "Gagal memuat data kasus.");
       }
 
-      setCases(caseJson.data.cases);
-      setLetters(caseJson.data.letters);
-      setStudents(stJson.data.items);
-      if (stJson.data.items.length > 0 && !studentId) {
-        setStudentId(stJson.data.items[0].id);
+      if (overviewJson.success) {
+        setClasses(overviewJson.data.classes ?? []);
       }
-      if (caseJson.data.letters.length > 0 && !selectedLetterId) {
-        setSelectedLetterId(caseJson.data.letters[0].id);
+
+      const loadedCases: DecryptedCaseRecord[] = casesJson.data.cases ?? [];
+      const loadedLetters: StoredWarningLetter[] = casesJson.data.letters ?? [];
+      setCases(loadedCases);
+      setLetters(loadedLetters);
+
+      if (loadedCases.length > 0 && !caseRecordId) {
+        setCaseRecordId(loadedCases[0].id);
+        setLetterStudent({
+          id: loadedCases[0].studentId,
+          schoolId: "default",
+          classId: loadedCases[0].classId,
+          className: loadedCases[0].className,
+          gradeLevel: "VII",
+          nis: "",
+          nisn: "",
+          fullName: loadedCases[0].studentName,
+          gender: "L",
+          birthPlace: null,
+          birthDate: null,
+          religion: null,
+          address: null,
+          parentName: null,
+          parentPhone: null,
+          photoUrl: null,
+          isActive: true,
+        });
       }
-      setSchoolBundle(schJson.data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat data.");
+
+      if (loadedLetters.length > 0 && !selectedLetterId) {
+        setSelectedLetterId(loadedLetters[0].id);
+      }
+
+      if (schoolJson.success) {
+        setSchoolMeta(buildDocumentMeta(schoolJson.data as SchoolSettingsBundle));
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat modul kasus.");
     } finally {
       setLoading(false);
     }
-  }, [studentId, selectedLetterId]);
+  }
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function handleSelectCaseForLetter(nextCaseId: string) {
+    setCaseRecordId(nextCaseId);
+    const chosen = cases.find((c) => c.id === nextCaseId);
+    if (chosen) {
+      setLetterStudent({
+        id: chosen.studentId,
+        schoolId: "default",
+        classId: chosen.classId,
+        className: chosen.className,
+        gradeLevel: "VII",
+        nis: "",
+        nisn: "",
+        fullName: chosen.studentName,
+        gender: "L",
+        birthPlace: null,
+        birthDate: null,
+        religion: null,
+        address: null,
+        parentName: null,
+        parentPhone: null,
+        photoUrl: null,
+        isActive: true,
+      });
+    }
+  }
 
   async function handleCreateCase(e: React.FormEvent) {
     e.preventDefault();
-    const student = students.find((s) => s.id === studentId);
-    if (!student) return;
+    if (!caseStudent) {
+      toast.error("Pilih peserta didik terlebih dahulu sebelum menyimpan catatan kasus.");
+      return;
+    }
+    setSavingCase(true);
+    const idempotencyKey = crypto.randomUUID();
+    const payload = {
+      studentId: caseStudent.id,
+      classId: caseStudent.classId,
+      incidentDate,
+      caseCategory,
+      chronology,
+      escalationLevel,
+      idempotencyKey,
+    };
 
-    const res = await fetch("/api/v1/cases", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        studentId: student.id,
-        classId: student.classId,
-        incidentDate,
-        caseCategory,
-        chronology,
-        escalationLevel,
-        idempotencyKey: crypto.randomUUID(),
-      }),
-    });
-
-    if (res.ok) {
+    try {
+      const res = await fetch("/api/v1/cases", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!json.success) {
+        throw new Error(json.error?.message || "Gagal menyimpan catatan kasus.");
+      }
       setChronology("");
+      toast.success("Catatan kasus pembinaan tersimpan aman (terenkripsi AES-256).");
       await loadAll();
+    } catch (err) {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        await enqueueOfflineMutation({
+          endpoint: "/api/v1/cases",
+          method: "POST",
+          payload,
+          idempotencyKey,
+        });
+        toast.info("Sedang offline: catatan kasus masuk antrean sinkronisasi lokal.");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Gagal mencatat kasus.");
+      }
+    } finally {
+      setSavingCase(false);
     }
   }
 
-  async function handleEscalate(caseId: string) {
-    const res = await fetch("/api/v1/cases", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: caseId }),
-    });
-    if (res.ok) await loadAll();
+  async function handleEscalateCase(caseId: string, nextStatus?: "selesai") {
+    try {
+      const res = await fetch("/api/v1/cases", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: caseId, followUpStatus: nextStatus }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error?.message || "Gagal memperbarui kasus.");
+      toast.success(
+        nextStatus === "selesai"
+          ? "Kasus pembinaan ditandai selesai."
+          : "Tahap pembinaan berhasil dieskalasi."
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal eskalasi kasus.");
+    }
   }
 
-  async function handleGenerateLetter(c: CaseRow, letterType: WarningLetterType) {
-    const res = await fetch("/api/v1/letters", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        caseRecordId: c.id,
-        studentId: c.studentId,
-        letterType,
-        issuedDate: new Date().toISOString().slice(0, 10),
-        appointmentDatetime:
-          letterType === "panggilan_ortu"
-            ? new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString()
-            : undefined,
-        reasonSummary: `${c.caseCategory} — ${c.chronology}`,
-        idempotencyKey: crypto.randomUUID(),
-      }),
-    });
+  async function handleIssueLetter(e: React.FormEvent) {
+    e.preventDefault();
+    if (!caseRecordId || !letterStudent) {
+      toast.error("Pilih kasus dan peserta didik untuk menerbitkan surat.");
+      return;
+    }
 
-    const json = await res.json();
-    if (res.ok && json.success) {
+    setSavingLetter(true);
+    const idempotencyKey = crypto.randomUUID();
+    const payload = {
+      caseRecordId,
+      studentId: letterStudent.id,
+      letterType,
+      issuedDate,
+      appointmentDatetime:
+        letterType === "panggilan_ortu" && appointmentLocal
+          ? new Date(appointmentLocal).toISOString()
+          : undefined,
+      appointmentLocation:
+        letterType === "panggilan_ortu" && appointmentLocation.trim()
+          ? appointmentLocation.trim()
+          : undefined,
+      parentName: parentName.trim() || undefined,
+      parentAddress: parentAddress.trim() || undefined,
+      reasonSummary,
+      idempotencyKey,
+    };
+
+    try {
+      const res = await fetch("/api/v1/letters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!json.success) {
+        throw new Error(json.error?.message || "Gagal menerbitkan surat resmi.");
+      }
+      setReasonSummary("");
       setSelectedLetterId(json.data.id);
+      toast.success(`Surat resmi nomor ${json.data.letterNumber} berhasil diterbitkan.`);
       await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menerbitkan surat.");
+    } finally {
+      setSavingLetter(false);
     }
   }
 
-  if (loading) return <LoadingSkeleton rows={4} />;
-  if (error || !schoolBundle) {
-    return (
-      <ErrorState
-        message={error ?? "Data kasus tidak tersedia."}
-        onRetry={() => void loadAll()}
-      />
-    );
-  }
+  const selectedLetter = useMemo(
+    () => letters.find((l) => l.id === selectedLetterId) ?? letters[0] ?? null,
+    [letters, selectedLetterId]
+  );
 
-  const docMeta = buildDocumentMeta(schoolBundle);
-  const activeLetter = letters.find((l) => l.id === selectedLetterId) ?? letters[0] ?? null;
+  const selectedTemplate = useMemo(
+    () => (selectedLetter ? buildOfficialLetterContent(selectedLetter) : null),
+    [selectedLetter]
+  );
+
+  const selectedLetterMeta: LetterMetaItem[] = useMemo(() => {
+    if (!selectedLetter || !selectedTemplate) return [];
+    return [
+      { label: "Nomor", value: selectedLetter.letterNumber },
+      { label: "Lampiran", value: "-" },
+      { label: "Hal", value: selectedTemplate.hal },
+    ];
+  }, [selectedLetter, selectedTemplate]);
+
+  async function handleExportLetterDocx(letter: StoredWarningLetter) {
+    if (!schoolMeta) return;
+    const tpl = buildOfficialLetterContent(letter);
+    await exportDocumentToDocx({
+      filename: `${letter.letterType}_${letter.studentName.replace(/\s+/g, "_")}`,
+      paperSize: schoolMeta.printSettings.paperSize,
+      kop: {
+        agencyLine1: schoolMeta.kop.agencyLine1,
+        agencyLine2: schoolMeta.kop.agencyLine2,
+        schoolName: schoolMeta.kop.schoolName,
+        schoolAddress: schoolMeta.kop.addressLine,
+        schoolContact: schoolMeta.kop.contactLine,
+        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
+      },
+      letterMeta: [
+        { label: "Nomor", value: letter.letterNumber },
+        { label: "Lampiran", value: "-" },
+        { label: "Hal", value: tpl.hal },
+      ],
+      documentTitle: tpl.title,
+      documentSubtitle: tpl.subtitle,
+      paragraphs: tpl.paragraphs,
+      table: tpl.table,
+      signature: {
+        principalTitle: schoolMeta.signature.principalTitle,
+        principalName: schoolMeta.signature.principalName,
+        principalNip: schoolMeta.signature.principalNip,
+        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(letter.issuedDate)}`,
+        counselorTitle: schoolMeta.signature.counselorTitle,
+        counselorName: schoolMeta.signature.counselorName,
+        counselorIdLabel: schoolMeta.signature.counselorIdLabel,
+        counselorNip: schoolMeta.signature.counselorNip,
+      },
+      signatureLayout: tpl.signatureLayout,
+      extraSigners: tpl.extraSigners,
+      tembusan: tpl.tembusan,
+    });
+    toast.success("Berkas .docx surat resmi berhasil diunduh.");
+  }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">
-          Catatan Kasus Non-Poin &amp; Surat Peringatan (SP)
-        </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Pendekatan pembinaan tanpa poin: kronologi rahasia terenkripsi → eskalasi
-          bertahap → terbitkan SP 1/2/3 &amp; Surat Panggilan Orang Tua siap cetak.
-        </p>
-      </div>
+      <OfflineStatusBanner />
 
-      <div className="grid gap-6 xl:grid-cols-12">
-        {/* Kolom Kiri: Form Kasus Baru & Daftar Kasus Aktif */}
-        <div className="space-y-6 xl:col-span-5">
-          <form
-            onSubmit={handleCreateCase}
-            className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5"
-          >
-            <h2 className="flex items-center gap-2 text-base font-bold">
-              <Plus className="h-4 w-4 text-[var(--brand-primary)]" />
-              Catat Kasus / Pembinaan Baru
-            </h2>
+      <PageHeader
+        title="Pembinaan Kasus & Surat Resmi BK"
+        description="Catatan kasus terenkripsi dengan pendekatan pembinaan edukatif tanpa sistem poin, serta penerbitan Surat Panggilan Orang Tua, Surat Perjanjian, dan SP 1–3 berstandar Tata Naskah Dinas Pemkab Bogor."
+        badge="884 Siswa • Non-Poin"
+      />
 
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium">Siswa (dari Netri SMS)</span>
-              <select
-                value={studentId}
-                onChange={(e) => setStudentId(e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
-              >
-                {students.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.fullName} ({s.className})
-                  </option>
-                ))}
-              </select>
-            </label>
+      {loading && <LoadingSkeleton rows={4} />}
+      {!loading && error && <ErrorState message={error} onRetry={loadAll} />}
 
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1 text-xs">
-                <span className="font-medium">Tanggal Kejadian</span>
+      {!loading && !error && (
+        <div className="grid gap-6 xl:grid-cols-12">
+          {/* Kolom Form Kasus & Terbitkan Surat */}
+          <div className="min-w-0 space-y-6 xl:col-span-5">
+            {/* Form 1: Catat Kasus Pembinaan */}
+            <form
+              onSubmit={handleCreateCase}
+              className="min-w-0 w-full space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs"
+            >
+              <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+                <ShieldAlert className="h-4 w-4 text-amber-600" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  1. Catat Kasus Pembinaan Baru
+                </h2>
+              </div>
+
+              <StudentPicker
+                classes={classes}
+                value={caseStudent?.id ?? ""}
+                selectedStudent={caseStudent}
+                onSelect={setCaseStudent}
+                label="Peserta Didik Terkait"
+              />
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">Tanggal Kejadian</span>
+                  <input
+                    type="date"
+                    value={incidentDate}
+                    onChange={(e) => setIncidentDate(e.target.value)}
+                    required
+                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">Tahap Pembinaan</span>
+                  <select
+                    value={escalationLevel}
+                    onChange={(e) =>
+                      setEscalationLevel(e.target.value as EscalationLevel)
+                    }
+                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  >
+                    {Object.entries(ESCALATION_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="flex flex-col gap-1.5 text-xs">
+                <span className="font-semibold text-slate-700">Kategori Masalah</span>
                 <input
-                  type="date"
+                  value={caseCategory}
+                  onChange={(e) => setCaseCategory(e.target.value)}
                   required
-                  value={incidentDate}
-                  onChange={(e) => setIncidentDate(e.target.value)}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-xs"
+                  placeholder="Contoh: Kehadiran & Kedisiplinan / Relasi Sosial"
+                  className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
                 />
               </label>
-              <label className="flex flex-col gap-1 text-xs">
-                <span className="font-medium">Tahap Awal</span>
+
+              <label className="flex flex-col gap-1.5 text-xs">
+                <span className="font-semibold text-slate-700">
+                  Kronologi Factual &amp; Rencana Pendampingan (Terenkripsi)
+                </span>
+                <textarea
+                  rows={3}
+                  required
+                  value={chronology}
+                  onChange={(e) => setChronology(e.target.value)}
+                  placeholder="Catat kronologi objektif serta langkah pembinaan awal..."
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={savingCase || !caseStudent}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-700 disabled:opacity-60"
+              >
+                <Plus className="h-4 w-4" />
+                {savingCase ? "Menyimpan..." : "Simpan Catatan Kasus"}
+              </button>
+            </form>
+
+            {/* Form 2: Terbitkan Surat Resmi */}
+            <form
+              onSubmit={handleIssueLetter}
+              className="min-w-0 w-full space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 sm:p-5 shadow-xs"
+            >
+              <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+                <FileWarning className="h-4 w-4 text-rose-600" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  2. Terbitkan Surat Resmi BK (421.3/...)
+                </h2>
+              </div>
+
+              <label className="flex flex-col gap-1.5 text-xs">
+                <span className="font-semibold text-slate-700">
+                  Dasar Kasus Pembinaan
+                </span>
                 <select
-                  value={escalationLevel}
-                  onChange={(e) => setEscalationLevel(e.target.value as EscalationLevel)}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-xs"
+                  value={caseRecordId}
+                  onChange={(e) => handleSelectCaseForLetter(e.target.value)}
+                  className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
                 >
-                  <option value="pembinaan_lisan">Pembinaan Lisan</option>
-                  <option value="surat_perjanjian">Surat Perjanjian</option>
-                  <option value="sp1">SP 1</option>
-                  <option value="sp2">SP 2</option>
-                  <option value="sp3">SP 3</option>
+                  {cases.length === 0 ? (
+                    <option value="">Belum ada kasus tercatat</option>
+                  ) : (
+                    cases.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.studentName} ({c.className}) — {c.caseCategory}
+                      </option>
+                    ))
+                  )}
                 </select>
               </label>
-            </div>
 
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium">Kategori Kasus</span>
-              <input
-                type="text"
-                required
-                value={caseCategory}
-                onChange={(e) => setCaseCategory(e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
+              <StudentPicker
+                classes={classes}
+                value={letterStudent?.id ?? ""}
+                selectedStudent={letterStudent}
+                onSelect={setLetterStudent}
+                label="Peserta Didik Penerima Surat"
               />
-            </label>
 
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium">Kronologi &amp; Pembinaan (Terenkripsi)</span>
-              <textarea
-                rows={3}
-                required
-                placeholder="Catat kronologi kejadian dan kesepakatan pembinaan..."
-                value={chronology}
-                onChange={(e) => setChronology(e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2.5 text-sm"
-              />
-            </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">Jenis Surat Resmi</span>
+                  <select
+                    value={letterType}
+                    onChange={(e) =>
+                      setLetterType(e.target.value as WarningLetterType)
+                    }
+                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  >
+                    {Object.entries(LETTER_TYPE_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-            <button
-              type="submit"
-              className="min-h-[44px] w-full rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
-            >
-              Simpan Catatan Kasus
-            </button>
-          </form>
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">Tanggal Surat</span>
+                  <input
+                    type="date"
+                    value={issuedDate}
+                    onChange={(e) => setIssuedDate(e.target.value)}
+                    required
+                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  />
+                </label>
+              </div>
 
-          {/* Daftar Kasus & Tombol Eskalasi / Terbitkan Surat */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-bold">Riwayat Kasus &amp; Eskalasi</h3>
-            {cases.map((c) => (
-              <article
-                key={c.id}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 text-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-bold">
-                      {c.studentName} ({c.className})
-                    </div>
-                    <div className="text-[var(--text-secondary)]">
-                      {c.incidentDate} • {c.caseCategory}
-                    </div>
-                  </div>
-                  <span className="rounded-full bg-amber-500/15 px-2.5 py-1 font-bold text-amber-800 dark:text-amber-300">
-                    {getEscalationLabel(c.escalationLevel)}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">
+                    Nama Orang Tua / Wali (Opsional)
                   </span>
+                  <input
+                    value={parentName}
+                    onChange={(e) => setParentName(e.target.value)}
+                    placeholder="Contoh: Bpk. Ahmad / Ibu Siti"
+                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700">
+                    Alamat Orang Tua / Wali (Opsional)
+                  </span>
+                  <input
+                    value={parentAddress}
+                    onChange={(e) => setParentAddress(e.target.value)}
+                    placeholder="Kp. Cemplang, Cibungbulang"
+                    className="min-h-[42px] w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-xs text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              {letterType === "panggilan_ortu" && (
+                <div className="grid gap-3 rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      Jadwal Pertemuan
+                    </span>
+                    <input
+                      type="datetime-local"
+                      value={appointmentLocal}
+                      onChange={(e) => setAppointmentLocal(e.target.value)}
+                      className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      Lokasi Pertemuan
+                    </span>
+                    <input
+                      value={appointmentLocation}
+                      onChange={(e) => setAppointmentLocation(e.target.value)}
+                      className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+                    />
+                  </label>
                 </div>
-                <p className="mt-2 leading-relaxed text-[var(--text-secondary)]">{c.chronology}</p>
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleEscalate(c.id)}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 font-semibold hover:bg-[var(--surface-muted)]"
-                  >
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                    Naikkan Tahap
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleGenerateLetter(c, "sp1")}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-amber-600 px-2.5 font-semibold text-white"
-                  >
-                    <FileWarning className="h-3.5 w-3.5" />
-                    Terbitkan SP 1
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleGenerateLetter(c, "panggilan_ortu")}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-2.5 font-semibold text-white"
-                  >
-                    Panggilan Ortu
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-
-        {/* Kolom Kanan: Preview Surat Peringatan / Panggilan Orang Tua */}
-        <div className="space-y-3 xl:col-span-7">
-          {letters.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3">
-              <span className="text-xs font-semibold">Pilih Arsip Surat:</span>
-              <select
-                value={activeLetter?.id ?? ""}
-                onChange={(e) => setSelectedLetterId(e.target.value)}
-                className="min-h-[36px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs"
-              >
-                {letters.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.letterNumber} — {l.studentName} ({LETTER_TITLE_MAP[l.letterType]})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {activeLetter && (
-            <PaperPreview
-              title={LETTER_TITLE_MAP[activeLetter.letterType]}
-              subtitle={`Nomor: ${activeLetter.letterNumber}`}
-              kop={docMeta.kop}
-              signature={docMeta.signature}
-              initialPaperSize={docMeta.printSettings.paperSize}
-              onExportDocx={async (paperSize, cityAndDate) => {
-                await exportDocumentToDocx({
-                  filename: `${activeLetter.letterType}_${activeLetter.studentName.replace(/\s+/g, "_")}`,
-                  paperSize,
-                  kop: {
-                    agencyLine1: docMeta.kop.agencyLine1,
-                    agencyLine2: docMeta.kop.agencyLine2,
-                    schoolName: docMeta.kop.schoolName,
-                    schoolAddress: docMeta.kop.addressLine,
-                    schoolContact: docMeta.kop.contactLine,
-                  },
-                  documentTitle: LETTER_TITLE_MAP[activeLetter.letterType],
-                  documentSubtitle: `Nomor: ${activeLetter.letterNumber}`,
-                  paragraphs: [
-                    {
-                      body: `Yth. Bapak/Ibu ${activeLetter.parentName ?? "Orang Tua/Wali Murid"}\nOrang Tua/Wali dari ${activeLetter.studentName} (Kelas ${activeLetter.className})\ndi Tempat`,
-                    },
-                    {
-                      heading: "Uraian Dasar Pembinaan",
-                      body: activeLetter.reasonSummary,
-                    },
-                    {
-                      body: "Demikian surat ini disampaikan agar terjalin kerja sama yang baik antara pihak sekolah dan orang tua dalam mendampingi perkembangan kedisiplinan serta belajar peserta didik.",
-                    },
-                  ],
-                  signature: {
-                    ...docMeta.signature,
-                    cityAndDate,
-                  },
-                });
-              }}
-            >
-              <p>
-                Kepada Yth.
-                <br />
-                <strong>Bapak/Ibu {activeLetter.parentName ?? "Orang Tua/Wali Murid"}</strong>
-                <br />
-                Orang Tua/Wali dari Ananda <strong>{activeLetter.studentName}</strong> (Kelas{" "}
-                <strong>{activeLetter.className}</strong>)
-              </p>
-
-              <p>Dengan hormat,</p>
-              <p>
-                Berdasarkan catatan pembinaan Bimbingan dan Konseling serta pantauan kehadiran di{" "}
-                {schoolBundle.netriSchool.name} per tanggal{" "}
-                <strong>{formatIndonesianDate(activeLetter.issuedDate)}</strong>, bersama surat ini
-                kami sampaikan tindak lanjut pembinaan terhadap peserta didik tersebut terkait:
-              </p>
-              <p
-                style={{
-                  borderLeft: "3px solid #0f766e",
-                  paddingLeft: "10px",
-                  fontStyle: "italic",
-                }}
-              >
-                {activeLetter.reasonSummary}
-              </p>
-
-              {activeLetter.appointmentDatetime && (
-                <p>
-                  Sehubungan dengan hal tersebut, kami mengharap kehadiran Bapak/Ibu Orang Tua/Wali
-                  pada{" "}
-                  <strong>
-                    {new Date(activeLetter.appointmentDatetime).toLocaleString("id-ID")}
-                  </strong>{" "}
-                  bertempat di Ruang Bimbingan dan Konseling untuk berdiskusi mencari solusi terbaik
-                  bagi Ananda.
-                </p>
               )}
 
-              <p>
-                Atas perhatian dan kerja sama Bapak/Ibu dalam mendukung pendidikan Ananda, kami
-                ucapkan terima kasih.
+              <label className="flex flex-col gap-1.5 text-xs">
+                <span className="font-semibold text-slate-700">
+                  Uraian Alasan &amp; Keperluan Surat
+                </span>
+                <textarea
+                  rows={3}
+                  required
+                  value={reasonSummary}
+                  onChange={(e) => setReasonSummary(e.target.value)}
+                  placeholder="Tuliskan inti permasalahan secara santun & formal untuk dicantumkan dalam surat..."
+                  className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900 focus:border-[var(--brand-primary)] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={savingLetter || cases.length === 0 || !letterStudent}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              >
+                {savingLetter
+                  ? "Menerbitkan..."
+                  : "Terbitkan Surat & Buat Nomor Otomatis"}
+              </button>
+            </form>
+
+            {/* Daftar Kasus Berjalan */}
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Rekap Kasus Berjalan ({cases.length})
+                </h2>
+                <span className="text-[11px] font-medium text-slate-500">
+                  Klik eskalasi untuk naik tahap
+                </span>
+              </div>
+
+              {cases.length === 0 ? (
+                <EmptyState
+                  title="Belum ada kasus pembinaan"
+                  description="Gunakan formulir di atas untuk mencatat pembinaan awal peserta didik."
+                />
+              ) : (
+                <div className="space-y-2.5">
+                  {cases.map((c) => (
+                    <div
+                      key={c.id}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/60 p-3.5 text-xs transition-colors hover:bg-white"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900">
+                            {c.studentName}{" "}
+                            <span className="font-normal text-slate-500">
+                              ({c.className})
+                            </span>
+                          </p>
+                          <p className="mt-0.5 text-slate-600">{c.caseCategory}</p>
+                        </div>
+                        <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                          {ESCALATION_LABELS[c.escalationLevel]}
+                        </span>
+                      </div>
+                      <p className="mt-2 leading-relaxed text-slate-700">
+                        {c.chronology}
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {c.followUpStatus !== "selesai" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleEscalateCase(c.id)}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-amber-400 hover:text-amber-800"
+                            >
+                              <TrendingUp className="h-3 w-3" />
+                              Naikkan Tahap Pembinaan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleEscalateCase(c.id, "selesai")}
+                              className="inline-flex min-h-[34px] items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                            >
+                              Tandai Selesai
+                            </button>
+                          </>
+                        )}
+                        {c.followUpStatus === "selesai" && (
+                          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                            Pembinaan Selesai
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Kolom Pratinjau & Cetak Surat Resmi */}
+          <div className="min-w-0 space-y-4 xl:col-span-7">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 shadow-xs">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Arsip Surat Diterbitkan ({letters.length})
               </p>
-            </PaperPreview>
-          )}
+              {letters.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  Belum ada surat resmi diterbitkan. Gunakan formulir terbitkan surat untuk membuat draf siap cetak.
+                </p>
+              ) : (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {letters.map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => setSelectedLetterId(l.id)}
+                      className={`min-h-[40px] rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition-all ${
+                        selectedLetter?.id === l.id
+                          ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900 shadow-xs"
+                          : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
+                      }`}
+                    >
+                      <span className="block font-bold">{l.letterNumber}</span>
+                      <span className="block text-[11px] font-normal text-slate-600">
+                        {l.studentName} • {LETTER_TYPE_LABELS[l.letterType]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {selectedLetter && selectedTemplate && schoolMeta && (
+              <PaperPreview
+                title={selectedTemplate.title}
+                subtitle={selectedTemplate.subtitle}
+                letterMeta={selectedLetterMeta}
+                tembusan={selectedTemplate.tembusan}
+                signatureLayout={selectedTemplate.signatureLayout}
+                extraSigners={selectedTemplate.extraSigners}
+                kop={schoolMeta.kop}
+                signature={schoolMeta.signature}
+                initialPaperSize={schoolMeta.printSettings.paperSize}
+                onExportDocx={() => handleExportLetterDocx(selectedLetter)}
+              >
+                <div className="space-y-3 text-justify text-[12px] leading-relaxed">
+                  {selectedTemplate.paragraphs.map((p, idx) => (
+                    <div key={idx} className="space-y-1">
+                      {p.heading && (
+                        <p className="font-bold text-slate-900">{p.heading}</p>
+                      )}
+                      {p.body.split("\n").map((line, lIdx) => (
+                        <p key={lIdx}>{line}</p>
+                      ))}
+                    </div>
+                  ))}
+
+                  <table className="mt-2 w-full border-collapse border border-black text-left text-[11.5px]">
+                    <thead>
+                      <tr className="bg-slate-100">
+                        {selectedTemplate.table.headers.map((h) => (
+                          <th key={h} className="border border-black px-2.5 py-1.5 font-bold">
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedTemplate.table.rows.map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          <td className="w-[38%] border border-black px-2.5 py-1.5 font-semibold">
+                            {row[0]}
+                          </td>
+                          <td className="border border-black px-2.5 py-1.5">
+                            {row[1]}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </PaperPreview>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

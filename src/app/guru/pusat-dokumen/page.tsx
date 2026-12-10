@@ -1,74 +1,149 @@
-import Link from "next/link";
-import { ArrowRight, CheckCircle2 } from "lucide-react";
-import type { SmpDocumentModuleDefinition } from "@/contracts";
-import { SMP_DOCUMENT_CATALOG } from "@/core/domain/smp-document-catalog";
+"use client";
 
-function ModuleGrid({
-  heading,
-  items,
-}: {
-  heading: string;
-  items: readonly SmpDocumentModuleDefinition[];
-}) {
-  return (
-    <section className="space-y-3">
-      <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-        {heading}
-      </h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {items.map((item) => {
-          const href = item.dedicatedRoute ?? `/guru/dokumen/${item.slug}`;
-          return (
-            <Link
-              key={item.slug}
-              href={href}
-              className="flex h-full flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4 transition-colors hover:border-[var(--brand-primary)]"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-sm font-semibold">{item.title}</span>
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
-                </div>
-                <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{item.subtitle}</p>
-              </div>
-              <div className="mt-3 flex items-center justify-between text-xs">
-                <span className="rounded-full bg-[var(--brand-soft)] px-2 py-0.5 font-semibold text-[var(--brand-primary)]">
-                  Aktif SMP
-                </span>
-                <span className="inline-flex items-center gap-1 font-semibold text-[var(--brand-primary)]">
-                  Buka Modul <ArrowRight className="h-3.5 w-3.5" />
-                </span>
-              </div>
-            </Link>
-          );
-        })}
-      </div>
-    </section>
-  );
+import Link from "next/link";
+import { useState } from "react";
+import { ArrowRight, Award, FileSpreadsheet, FolderHeart, Search } from "lucide-react";
+import type { ServiceDocumentCategory, SmpDocumentModuleDefinition } from "@/contracts";
+import { SMP_DOCUMENT_CATALOG } from "@/core/domain/smp-document-catalog";
+import { PageHeader } from "@/components/ui/page-header";
+
+const CATEGORY_LABEL: Record<ServiceDocumentCategory, string> = {
+  rpl: "Rencana Layanan (RPL)",
+  responsif: "Layanan Responsif & Administrasi",
+  kinerja: "Supervisi & Penilaian Kinerja",
+};
+
+const CATEGORY_BADGE_STYLE: Record<ServiceDocumentCategory, string> = {
+  rpl: "border-blue-200 bg-blue-50 text-blue-800",
+  responsif: "border-slate-200 bg-slate-100 text-slate-700",
+  kinerja: "border-emerald-200 bg-emerald-50 text-emerald-800",
+};
+
+function CategoryIcon({ category }: { category: ServiceDocumentCategory }) {
+  if (category === "rpl") return <FileSpreadsheet className="h-4 w-4 text-[var(--brand-primary)]" />;
+  if (category === "kinerja") return <Award className="h-4 w-4 text-emerald-700" />;
+  return <FolderHeart className="h-4 w-4 text-slate-600" />;
 }
 
-// Halaman Pusat Dokumen RPL — 100% Aktif (28 Modul SMP)
+// Halaman Pusat Dokumen RPL — 28 Modul Resmi BK SMP dengan Filter & Pencarian Cepat
 export default function GuruPusatDokumenPage() {
-  const rplItems = SMP_DOCUMENT_CATALOG.filter((m) => m.category === "rpl");
-  const responsifItems = SMP_DOCUMENT_CATALOG.filter((m) => m.category === "responsif");
-  const kinerjaItems = SMP_DOCUMENT_CATALOG.filter((m) => m.category === "kinerja");
+  const [activeCategory, setActiveCategory] = useState<"all" | ServiceDocumentCategory>("all");
+  const [query, setQuery] = useState("");
+
+  const filtered = SMP_DOCUMENT_CATALOG.filter((item) => {
+    if (activeCategory !== "all" && item.category !== activeCategory) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.subtitle.toLowerCase().includes(q)
+    );
+  });
+
+  const renderGroup = (cat: ServiceDocumentCategory, list: SmpDocumentModuleDefinition[]) => {
+    if (list.length === 0) return null;
+    return (
+      <section key={cat} className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            {CATEGORY_LABEL[cat]} ({list.length})
+          </h2>
+        </div>
+
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          {list.map((item) => {
+            const href = item.dedicatedRoute ?? `/guru/dokumen/${item.slug}`;
+            return (
+              <Link
+                key={item.slug}
+                href={href}
+                className="group flex h-full flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 hover:border-[var(--brand-primary)] hover:shadow-xs"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-50">
+                      <CategoryIcon category={item.category} />
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${CATEGORY_BADGE_STYLE[item.category]}`}
+                    >
+                      {item.category}
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-sm font-bold text-slate-900 group-hover:text-[var(--brand-primary)]">
+                    {item.title}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                    {item.subtitle}
+                  </p>
+                </div>
+
+                <div className="mt-4 flex items-center justify-end border-t border-slate-100 pt-2.5 text-xs font-semibold text-[var(--brand-primary)]">
+                  Buka Dokumen
+                  <ArrowRight className="ml-1 h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
+  const categories: ServiceDocumentCategory[] = ["rpl", "responsif", "kinerja"];
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">
-          Pusat Dokumen RPL &amp; Layanan SMP (28 Modul Aktif)
-        </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Seluruh 28 modul layanan dasar, responsif (termasuk Home Visit, Konferensi Kasus, Alih
-          Kasus), dan bukti kinerja PKG/Akreditasi SMP siap dipakai serta dicetak ke PDF A4/F4 &amp;
-          Word (.docx).
-        </p>
+    <div className="space-y-6">
+      <PageHeader
+        title="Pusat Dokumen & Administrasi BK (28 Modul)"
+        description="Seluruh template rencana layanan, laporan konseling/kunjungan rumah, pembinaan non-poin, hingga bukti kinerja PKG & akreditasi SMP berkop resmi."
+        badge="28 Modul Aktif"
+      />
+
+      {/* Filter Tab & Pencarian */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { key: "all", label: `Semua (${SMP_DOCUMENT_CATALOG.length})` },
+            { key: "rpl", label: "RPL (6)" },
+            { key: "responsif", label: "Layanan Responsif (16)" },
+            { key: "kinerja", label: "Kinerja & Akreditasi (6)" },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveCategory(tab.key as "all" | ServiceDocumentCategory)}
+              className={`min-h-[36px] rounded-xl px-3 text-xs font-semibold ${
+                activeCategory === tab.key
+                  ? "bg-[var(--brand-primary)] text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Cari modul dokumen..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="min-h-[36px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
+          />
+        </div>
       </div>
 
-      <ModuleGrid heading={`1. Rencana Pelaksanaan Layanan (${rplItems.length} Modul)`} items={rplItems} />
-      <ModuleGrid heading={`2. Layanan Responsif (${responsifItems.length} Modul)`} items={responsifItems} />
-      <ModuleGrid heading={`3. Instrumen Penilaian Kinerja (${kinerjaItems.length} Modul)`} items={kinerjaItems} />
+      <div className="space-y-8">
+        {categories.map((cat) =>
+          renderGroup(
+            cat,
+            filtered.filter((m) => m.category === cat)
+          )
+        )}
+      </div>
     </div>
   );
 }

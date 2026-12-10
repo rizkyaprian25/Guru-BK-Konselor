@@ -1,217 +1,416 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Save } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { CalendarDays, Plus, Save } from "lucide-react";
 import type { ProtaProsemEntry } from "@/contracts";
-import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
-import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import {
+  buildDocumentMeta,
+  formatIndonesianDate,
+  type SchoolSettingsBundle,
+} from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
-import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { PageHeader } from "@/components/ui/page-header";
+import { useToast } from "@/components/ui/toast-provider";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  OfflineStatusBanner,
+} from "@/components/ui/screen-states";
 
-const MONTHS = ["Jul", "Ags", "Sep", "Okt", "Nov", "Des"] as const;
+const SEMESTER_MONTHS: Record<"GANJIL" | "GENAP", string[]> = {
+  GANJIL: ["Jul", "Ags", "Sep", "Okt", "Nov", "Des"],
+  GENAP: ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun"],
+};
 
-// Halaman Program Tahunan (Prota) & Program Semester (Prosem) dengan matriks bulan Jul-Des
-export default function GuruProtaProsemPage() {
+export default function ProtaProsemPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [entries, setEntries] = useState<ProtaProsemEntry[]>([]);
-  const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
+  const [activeSemester, setActiveSemester] = useState<"GANJIL" | "GENAP">("GANJIL");
+  const [defaultAcademicYear, setDefaultAcademicYear] = useState("2026/2027");
+  const [schoolMeta, setSchoolMeta] = useState<ReturnType<typeof buildDocumentMeta> | null>(
+    null
+  );
+  const [saving, setSaving] = useState(false);
 
-  const loadData = useCallback(async () => {
+  async function loadData() {
     setLoading(true);
     setError(null);
     try {
-      const [progRes, schRes] = await Promise.all([
+      const [progRes, schoolRes] = await Promise.all([
         fetch("/api/v1/program"),
         fetch("/api/v1/school"),
       ]);
-      const [progJson, schJson] = await Promise.all([progRes.json(), schRes.json()]);
-      if (!progJson.success || !schJson.success) {
-        throw new Error("Gagal memuat matriks Prota & Prosem.");
+      const [progJson, schoolJson] = await Promise.all([
+        progRes.json(),
+        schoolRes.json(),
+      ]);
+
+      if (!progJson.success) {
+        throw new Error(progJson.error?.message || "Gagal memuat PROTA/PROSEM.");
       }
-      setEntries(progJson.data.protaEntries);
-      setSchoolBundle(schJson.data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat data.");
+
+      const loadedEntries: ProtaProsemEntry[] = progJson.data.protaEntries ?? [];
+      setEntries(loadedEntries);
+      if (progJson.data.programBk?.academicYear) {
+        setDefaultAcademicYear(progJson.data.programBk.academicYear);
+      }
+
+      if (schoolJson.success) {
+        const bundle = schoolJson.data as SchoolSettingsBundle;
+        setSchoolMeta(buildDocumentMeta(bundle));
+        if (bundle.netriSchool?.activeAcademicYear) {
+          setDefaultAcademicYear(bundle.netriSchool.activeAcademicYear);
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat PROTA/PROSEM.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    loadData();
+  }, []);
 
-  function updateMonthCell(entryId: string, month: string, value: string) {
+  const currentMonths = SEMESTER_MONTHS[activeSemester];
+
+  const visibleEntries = useMemo(
+    () =>
+      entries
+        .filter((e) => e.semester === activeSemester)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [entries, activeSemester]
+  );
+
+  function updateEntry(id: string, patch: Partial<ProtaProsemEntry>) {
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+  }
+
+  function toggleMonth(entryId: string, month: string) {
     setEntries((prev) =>
-      prev.map((row) =>
-        row.id === entryId
-          ? {
-              ...row,
-              monthSchedule: {
-                ...row.monthSchedule,
-                [month]: value,
-              },
-            }
-          : row
-      )
+      prev.map((e) => {
+        if (e.id !== entryId) return e;
+        const curr = { ...e.monthSchedule };
+        if (curr[month]) {
+          delete curr[month];
+        } else {
+          curr[month] = "v";
+        }
+        return { ...e, monthSchedule: curr };
+      })
     );
+  }
+
+  function handleAddRow() {
+    const nextOrder =
+      entries.reduce((max, item) => Math.max(max, item.sortOrder), 0) + 1;
+    const firstMonth = currentMonths[0];
+    const newRow: ProtaProsemEntry = {
+      id: crypto.randomUUID(),
+      academicYear: defaultAcademicYear,
+      semester: activeSemester,
+      gradeLevel: "VII",
+      sortOrder: nextOrder,
+      developmentalAspect: "Kematangan Emosi & Sosial",
+      serviceTopic: "Materi Layanan Bimbingan Baru",
+      serviceType: "Bimbingan Klasikal",
+      monthSchedule: { [firstMonth]: "v" },
+    };
+    setEntries((prev) => [...prev, newRow]);
+    toast.info(`Baris baru ditambahkan untuk Semester ${activeSemester}.`);
   }
 
   async function handleSave() {
     setSaving(true);
     try {
-      await fetch("/api/v1/program", {
+      const res = await fetch("/api/v1/program", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ protaEntries: entries }),
       });
+      const json = await res.json();
+      if (!json.success) {
+        throw new Error(json.error?.message || "Gagal menyimpan PROTA/PROSEM.");
+      }
+      toast.success("Matriks Prota & Prosem berhasil disimpan ke database.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading) return <LoadingSkeleton rows={3} />;
-  if (error || !schoolBundle) {
-    return (
-      <ErrorState
-        message={error ?? "Data Prota tidak tersedia."}
-        onRetry={() => void loadData()}
-      />
-    );
+  async function handleExportDocx() {
+    if (!schoolMeta) return;
+    await exportDocumentToDocx({
+      filename: `Prota_Prosem_BK_${activeSemester}_${defaultAcademicYear.replace("/", "-")}`,
+      paperSize: schoolMeta.printSettings.paperSize,
+      kop: {
+        agencyLine1: schoolMeta.kop.agencyLine1,
+        agencyLine2: schoolMeta.kop.agencyLine2,
+        schoolName: schoolMeta.kop.schoolName,
+        schoolAddress: schoolMeta.kop.addressLine,
+        schoolContact: schoolMeta.kop.contactLine,
+        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
+      },
+      documentTitle: `PROGRAM TAHUNAN & SEMESTER (PROTA / PROSEM) BK`,
+      documentSubtitle: `Semester ${activeSemester} (${currentMonths[0]}–${currentMonths[currentMonths.length - 1]}) • Tahun Pelajaran ${defaultAcademicYear}`,
+      paragraphs: [
+        {
+          body: `Distribusi layanan bimbingan dan konseling SMP Negeri 3 Cibungbulang pada Semester ${activeSemester} dirancang berdasarkan pemetaan kebutuhan peserta didik kelas VII, VIII, dan IX serta Standar Kompetensi Kemandirian Peserta Didik (SKKPD).`,
+        },
+      ],
+      table: {
+        headers: ["No", "Kelas", "Aspek SKKPD", "Topik Layanan", "Jenis", ...currentMonths],
+        rows: visibleEntries.map((row, idx) => [
+          String(idx + 1),
+          row.gradeLevel,
+          row.developmentalAspect,
+          row.serviceTopic,
+          row.serviceType,
+          ...currentMonths.map((m) => (row.monthSchedule[m] ? "✓" : "-")),
+        ]),
+      },
+      signature: {
+        principalTitle: schoolMeta.signature.principalTitle,
+        principalName: schoolMeta.signature.principalName,
+        principalNip: schoolMeta.signature.principalNip,
+        cityAndDate: `${schoolMeta.signature.cityName}, ${formatIndonesianDate(
+          new Date().toISOString()
+        )}`,
+        counselorTitle: schoolMeta.signature.counselorTitle,
+        counselorName: schoolMeta.signature.counselorName,
+        counselorIdLabel: schoolMeta.signature.counselorIdLabel,
+        counselorNip: schoolMeta.signature.counselorNip,
+      },
+    });
+    toast.success(`Berkas Prota/Prosem Semester ${activeSemester} berhasil diunduh.`);
   }
-
-  const docMeta = buildDocumentMeta(schoolBundle);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Program Tahunan &amp; Semester (Prota/Prosem)</h1>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Isi minggu pelaksanaan (misal `1`, `2`, `v`) pada tiap bulan, lalu cetak PDF atau Word.
-          </p>
+      <OfflineStatusBanner />
+
+      <PageHeader
+        title="Program Tahunan & Semester (Prota / Prosem)"
+        description="Atur penjadwalan layanan klasikal, kelompok, dan responsif per jenjang kelas serta distribusi bulan tiap semester secara terpadu."
+        badge={`TA ${defaultAcademicYear}`}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddRow}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-3.5 py-2 text-xs font-bold text-slate-800 shadow-xs transition-colors hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
+            >
+              <Plus className="h-4 w-4" />
+              Tambah Materi Layanan
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+            >
+              <Save className="h-4 w-4" />
+              {saving ? "Menyimpan..." : "Simpan Matriks"}
+            </button>
+          </div>
+        }
+      />
+
+      {loading && <LoadingSkeleton rows={4} />}
+      {!loading && error && <ErrorState message={error} onRetry={loadData} />}
+
+      {!loading && !error && (
+        <div className="space-y-6">
+          {/* Switcher Semester */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-white p-3.5 shadow-xs">
+            <div className="flex items-center gap-2">
+              <CalendarDays className="h-4 w-4 text-[var(--brand-primary)]" />
+              <span className="text-xs font-bold text-slate-700">Pilih Semester:</span>
+              <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-slate-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveSemester("GANJIL")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                    activeSemester === "GANJIL"
+                      ? "bg-[var(--brand-primary)] text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Semester Ganjil (Jul–Des)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSemester("GENAP")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                    activeSemester === "GENAP"
+                      ? "bg-[var(--brand-primary)] text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Semester Genap (Jan–Jun)
+                </button>
+              </div>
+            </div>
+            <p className="text-xs text-slate-500">
+              Menampilkan {visibleEntries.length} materi layanan pada Semester{" "}
+              {activeSemester}
+            </p>
+          </div>
+
+          {/* Tabel Input Interaktif */}
+          {visibleEntries.length === 0 ? (
+            <EmptyState
+              title={`Belum ada materi di Semester ${activeSemester}`}
+              description="Klik tombol Tambah Materi Layanan untuk menyusun jadwal program semester ini."
+              actionLabel="Tambah Materi Layanan"
+              onAction={handleAddRow}
+            />
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-xs">
+              <table className="w-full min-w-[820px] border-collapse text-left text-xs">
+                <thead className="border-b border-[var(--border-subtle)] bg-slate-50 text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                  <tr>
+                    <th className="px-3.5 py-3">Jenjang</th>
+                    <th className="px-3.5 py-3">Aspek SKKPD</th>
+                    <th className="px-3.5 py-3">Materi / Topik Layanan</th>
+                    <th className="px-3.5 py-3">Jenis Layanan</th>
+                    {currentMonths.map((m) => (
+                      <th key={m} className="px-2 py-3 text-center">
+                        {m}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {visibleEntries.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50/70">
+                      <td className="px-3.5 py-2.5">
+                        <select
+                          aria-label="Pilih jenjang kelas"
+                          value={row.gradeLevel}
+                          onChange={(e) =>
+                            updateEntry(row.id, {
+                              gradeLevel: e.target.value as "VII" | "VIII" | "IX",
+                            })
+                          }
+                          className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-900"
+                        >
+                          <option value="VII">Kelas VII</option>
+                          <option value="VIII">Kelas VIII</option>
+                          <option value="IX">Kelas IX</option>
+                        </select>
+                      </td>
+                      <td className="px-3.5 py-2.5">
+                        <input
+                          aria-label="Aspek SKKPD"
+                          value={row.developmentalAspect}
+                          onChange={(e) =>
+                            updateEntry(row.id, { developmentalAspect: e.target.value })
+                          }
+                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+                        />
+                      </td>
+                      <td className="px-3.5 py-2.5">
+                        <input
+                          aria-label="Topik layanan"
+                          value={row.serviceTopic}
+                          onChange={(e) =>
+                            updateEntry(row.id, { serviceTopic: e.target.value })
+                          }
+                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-900"
+                        />
+                      </td>
+                      <td className="px-3.5 py-2.5">
+                        <input
+                          aria-label="Jenis layanan"
+                          value={row.serviceType}
+                          onChange={(e) =>
+                            updateEntry(row.id, { serviceType: e.target.value })
+                          }
+                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
+                        />
+                      </td>
+                      {currentMonths.map((m) => (
+                        <td key={m} className="px-2 py-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`${row.serviceTopic} bulan ${m}`}
+                            checked={Boolean(row.monthSchedule[m])}
+                            onChange={() => toggleMonth(row.id, m)}
+                            className="h-4 w-4 cursor-pointer rounded accent-[var(--brand-primary)]"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Pratinjau Cetak & Ekspor .docx */}
+          {schoolMeta && (
+            <PaperPreview
+              title={`MATRIKS PROTA & PROSEM BK — SEMESTER ${activeSemester}`}
+              subtitle={`SMP Negeri 3 Cibungbulang • Tahun Pelajaran ${defaultAcademicYear}`}
+              kop={schoolMeta.kop}
+              signature={schoolMeta.signature}
+              initialPaperSize={schoolMeta.printSettings.paperSize}
+              onExportDocx={handleExportDocx}
+            >
+              <table className="w-full border-collapse border border-black text-left text-[11px]">
+                <thead>
+                  <tr className="bg-slate-100">
+                    <th className="border border-black px-2 py-1 text-center">No</th>
+                    <th className="border border-black px-2 py-1 text-center">Kelas</th>
+                    <th className="border border-black px-2 py-1">Aspek SKKPD</th>
+                    <th className="border border-black px-2 py-1">Topik Layanan</th>
+                    <th className="border border-black px-2 py-1">Jenis</th>
+                    {currentMonths.map((m) => (
+                      <th key={m} className="border border-black px-1.5 py-1 text-center">
+                        {m}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleEntries.map((row, idx) => (
+                    <tr key={row.id}>
+                      <td className="border border-black px-2 py-1 text-center">
+                        {idx + 1}
+                      </td>
+                      <td className="border border-black px-2 py-1 text-center font-bold">
+                        {row.gradeLevel}
+                      </td>
+                      <td className="border border-black px-2 py-1">
+                        {row.developmentalAspect}
+                      </td>
+                      <td className="border border-black px-2 py-1">{row.serviceTopic}</td>
+                      <td className="border border-black px-2 py-1">{row.serviceType}</td>
+                      {currentMonths.map((m) => (
+                        <td
+                          key={m}
+                          className="border border-black px-1.5 py-1 text-center font-bold"
+                        >
+                          {row.monthSchedule[m] ? "✓" : ""}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </PaperPreview>
+          )}
         </div>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => void handleSave()}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
-        >
-          <Save className="h-4 w-4" />
-          {saving ? "Menyimpan..." : "Simpan Matriks"}
-        </button>
-      </div>
-
-      {/* Editor Matriks */}
-      <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="border-b border-[var(--border-subtle)] uppercase text-[var(--text-secondary)]">
-              <th className="py-2 pr-3">Kelas</th>
-              <th className="py-2 pr-3">Materi Layanan</th>
-              {MONTHS.map((m) => (
-                <th key={m} className="px-1.5 py-2 text-center">
-                  {m}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border-subtle)]">
-            {entries.map((row) => (
-              <tr key={row.id}>
-                <td className="py-2.5 pr-3 font-semibold">{row.gradeLevel}</td>
-                <td className="py-2.5 pr-3">
-                  <div className="font-medium">{row.serviceTopic}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    {row.developmentalAspect}
-                  </div>
-                </td>
-                {MONTHS.map((m) => (
-                  <td key={m} className="px-1 py-2">
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={row.monthSchedule[m] ?? ""}
-                      onChange={(e) => updateMonthCell(row.id, m, e.target.value)}
-                      className="w-12 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-1.5 py-1 text-center text-xs"
-                    />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <PaperPreview
-        title="PROGRAM TAHUNAN & SEMESTER LAYANAN BIMBINGAN DAN KONSELING"
-        subtitle={`TAHUN PELAJARAN ${schoolBundle.netriSchool.activeAcademicYear}`}
-        kop={docMeta.kop}
-        signature={docMeta.signature}
-        initialPaperSize={docMeta.printSettings.paperSize}
-        onExportDocx={async (paperSize, cityAndDate) => {
-          await exportDocumentToDocx({
-            filename: "Prota_Prosem_BK_SMP",
-            paperSize,
-            kop: {
-              agencyLine1: docMeta.kop.agencyLine1,
-              agencyLine2: docMeta.kop.agencyLine2,
-              schoolName: docMeta.kop.schoolName,
-              schoolAddress: docMeta.kop.addressLine,
-              schoolContact: docMeta.kop.contactLine,
-            },
-            documentTitle: "PROGRAM TAHUNAN & SEMESTER BIMBINGAN KONSELING",
-            documentSubtitle: `TAHUN PELAJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-            paragraphs: [],
-            table: {
-              headers: ["No", "Kelas", "Materi Layanan", ...MONTHS],
-              rows: entries.map((r, i) => [
-                String(i + 1),
-                r.gradeLevel,
-                r.serviceTopic,
-                ...MONTHS.map((m) => r.monthSchedule[m] ?? ""),
-              ]),
-            },
-            signature: {
-              ...docMeta.signature,
-              cityAndDate,
-            },
-          });
-        }}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th>No</th>
-              <th>Kelas</th>
-              <th>Aspek Perkembangan &amp; Materi</th>
-              {MONTHS.map((m) => (
-                <th key={m}>{m}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map((row, idx) => (
-              <tr key={row.id}>
-                <td>{idx + 1}</td>
-                <td>{row.gradeLevel}</td>
-                <td>
-                  <strong>{row.serviceTopic}</strong>
-                  <br />
-                  <span>{row.developmentalAspect}</span>
-                </td>
-                {MONTHS.map((m) => (
-                  <td key={m} style={{ textAlign: "center" }}>
-                    {row.monthSchedule[m] ?? ""}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </PaperPreview>
+      )}
     </div>
   );
 }

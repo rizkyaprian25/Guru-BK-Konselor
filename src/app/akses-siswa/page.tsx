@@ -78,11 +78,13 @@ function scrambleWord(word: string): string {
 
 // Portal Siswa SMP: IMU-PD, Tes RIASEC/VAK/MI/Kepribadian, Sosiometri, Konseling, & Minigames Offline
 export default function AksesSiswaPage() {
+  const [classes, setClasses] = useState<Array<{ id: string; name: string; gradeLevel: string }>>([]);
+  const [selectedClassId, setSelectedClassId] = useState("");
   const [nisn, setNisn] = useState("");
-  const [tanggalLahir, setTanggalLahir] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [session, setSession] = useState<VerifiedStudentSession | null>(null);
+  const [dataMode, setDataMode] = useState<"mock" | "supabase" | null>(null);
 
   const [activeTab, setActiveTab] = useState<PortalTab>("imupd");
   const [items, setItems] = useState<ImuPdItem[]>([]);
@@ -123,13 +125,28 @@ export default function AksesSiswaPage() {
   const [gameScore, setGameScore] = useState(0);
   const [gameFeedback, setGameFeedback] = useState<string | null>(null);
 
-  // Pulihkan sesi siswa aktif jika cookie HttpOnly bk_siswa_session masih berlaku
+  // Muat daftar 22 kelas SMPN 3 Cibungbulang dan pulihkan sesi siswa bila cookie masih aktif
   useEffect(() => {
+    fetch("/api/v1/siswa/classes")
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success && Array.isArray(json.data?.classes)) {
+          setClasses(json.data.classes);
+          if (json.data.classes.length > 0) {
+            setSelectedClassId(json.data.classes[0].id);
+          }
+        }
+      })
+      .catch(() => {});
+
     fetch("/api/v1/auth/me")
       .then((res) => res.json())
       .then((json) => {
-        if (json.success && json.data?.siswaSession) {
-          setSession(json.data.siswaSession);
+        if (json.success) {
+          setDataMode(json.data.dataMode);
+          if (json.data?.siswaSession) {
+            setSession(json.data.siswaSession);
+          }
         }
       })
       .catch(() => {});
@@ -168,13 +185,28 @@ export default function AksesSiswaPage() {
       .catch(() => {});
   }, [session]);
 
-  // Pulihkan sesi siswa aktif jika cookie HttpOnly bk_siswa_session masih berlaku
+  // Muat daftar 22 kelas SMPN 3 Cibungbulang dan pulihkan sesi siswa bila cookie masih aktif
   useEffect(() => {
+    fetch("/api/v1/siswa/classes")
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success && Array.isArray(json.data?.classes)) {
+          setClasses(json.data.classes);
+          if (json.data.classes.length > 0) {
+            setSelectedClassId(json.data.classes[0].id);
+          }
+        }
+      })
+      .catch(() => {});
+
     fetch("/api/v1/auth/me")
       .then((res) => res.json())
       .then((json) => {
-        if (json.success && json.data?.siswaSession) {
-          setSession(json.data.siswaSession);
+        if (json.success) {
+          setDataMode(json.data.dataMode);
+          if (json.data?.siswaSession) {
+            setSession(json.data.siswaSession);
+          }
         }
       })
       .catch(() => {});
@@ -196,7 +228,7 @@ export default function AksesSiswaPage() {
       const res = await fetch("/api/v1/siswa/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nisn, tanggalLahir }),
+        body: JSON.stringify({ classId: selectedClassId, nisn }),
       });
       const json = await res.json();
       if (!json.success) {
@@ -374,70 +406,93 @@ export default function AksesSiswaPage() {
   }
 
   return (
-    <div className="mx-auto min-h-screen max-w-2xl px-4 py-6">
+    <div className="mx-auto min-h-screen max-w-2xl px-4 py-6 text-slate-900">
       <div className="mb-4 flex items-center justify-between">
         <Link
           href="/"
-          className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[var(--brand-primary)]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Beranda
+          Beranda Sekolah
         </Link>
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-primary)]">
-          <ShieldCheck className="h-4 w-4" />
-          Data Rahasia BK
-        </span>
+        <div className="flex items-center gap-2">
+          <img
+            src="/logos/logo-smpn3-cibungbulang.webp"
+            alt="Logo SMPN 3 Cibungbulang"
+            className="h-6 w-6 object-contain"
+          />
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-primary)]">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Kerahasiaan BK Terjaga
+          </span>
+        </div>
       </div>
 
       <OfflineStatusBanner />
 
       {!session ? (
-        <section className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 sm:p-8">
-          <h1 className="text-2xl font-bold tracking-tight">Portal Siswa SMP</h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            Masuk memakai NIS/NISN dan Tanggal Lahir yang terdaftar di sekolah untuk mengisi
-            asesmen, sosiometri, atau mengajukan konseling.
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--brand-primary)]">
+            SMP Negeri 3 Cibungbulang
+          </div>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
+            Portal Layanan Siswa
+          </h1>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+            Pilih kelas Anda dan masukkan NIS untuk mengisi angket kebutuhan siswa, tes
+            minat bakat SMA/SMK, sosiometri kelas, atau mengajukan konseling dengan Ibu Nika.
           </p>
 
-          <div className="mt-4 rounded-xl bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-secondary)]">
-            <strong>Contoh Uji Mode Mock:</strong> NISN <code>0131234501</code> • Tanggal Lahir{" "}
-            <code>2013-05-14</code> (Aulia Pratama, VII-A)
-          </div>
+          {dataMode === "mock" && (
+            <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">
+              <strong>Mode Uji Lokal:</strong> Kelas VII-A • NIS{" "}
+              <span className="font-semibold text-[var(--brand-primary)]">26001</span> (Aulia Pratama)
+            </div>
+          )}
 
           {authError && (
-            <div className="mt-4 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-800">
+            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
               {authError}
             </div>
           )}
 
           <form onSubmit={handleVerify} className="mt-5 space-y-4">
             <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-semibold">NIS / NISN</span>
+              <span className="font-semibold text-slate-800">Kelas / Rombongan Belajar</span>
+              <select
+                required
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="min-h-[46px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
+              >
+                {classes.length === 0 ? (
+                  <option value="">Memuat daftar kelas...</option>
+                ) : (
+                  classes.map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      Kelas {cls.name} (Tingkat {cls.gradeLevel})
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-semibold text-slate-800">Nomor Induk Siswa (NIS)</span>
               <input
                 type="text"
                 inputMode="numeric"
                 required
-                placeholder="Contoh: 0131234501"
+                placeholder="Contoh: 262707001"
                 value={nisn}
                 onChange={(e) => setNisn(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 text-sm"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-semibold">Tanggal Lahir</span>
-              <input
-                type="date"
-                required
-                value={tanggalLahir}
-                onChange={(e) => setTanggalLahir(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 text-sm"
+                className="min-h-[46px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none focus:border-[var(--brand-primary)] focus:bg-white"
               />
             </label>
 
             <button
               type="submit"
-              disabled={verifying}
+              disabled={verifying || !selectedClassId}
               className="min-h-[48px] w-full rounded-xl bg-[var(--brand-primary)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
             >
               {verifying ? "Memverifikasi Data..." : "Masuk Portal Siswa"}
@@ -511,6 +566,28 @@ export default function AksesSiswaPage() {
 
           {activeTab === "imupd" && (
             <form onSubmit={handleSubmitImuPd} className="space-y-4">
+              {items.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600">
+                    <span>Progres Pengisian Angket</span>
+                    <span className="tabular-nums text-[var(--brand-primary)]">
+                      {Object.keys(answers).length} / {items.length} Pernyataan
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-[var(--brand-primary)] transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round((Object.keys(answers).length / items.length) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
               {items.map((it) => (
                 <fieldset
                   key={it.id}

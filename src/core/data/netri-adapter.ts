@@ -6,14 +6,19 @@ import type {
   NetriStudent,
   VerifiedStudentSession,
 } from "@/contracts";
-import { getBkSupabaseClient, isSupabaseMode } from "./supabase-admin";
 import { FREE_TIER_BUDGET } from "@/core/config/free-tier-budget";
+import { getBkSupabaseClient, isSupabaseMode } from "./supabase-admin";
 import {
   MOCK_ATTENDANCE_ALERTS,
   MOCK_NETRI_CLASSES,
   MOCK_NETRI_SCHOOL,
   MOCK_NETRI_STUDENTS,
 } from "./mock-netri-seed";
+
+export interface StudentCredentialCheckInput {
+  classId?: string;
+  birthDate?: string;
+}
 
 // Antarmuka tunggal Adapter Netri SMS (memungkinkan perpindahan mulus dari Mock ke Supabase Views)
 export interface NetriDataAdapter {
@@ -27,17 +32,24 @@ export interface NetriDataAdapter {
   listStudentsByClass(
     classId?: string,
     page?: number,
-    limit?: number
+    limit?: number,
+    search?: string
   ): Promise<{ items: NetriStudent[]; total: number }>;
   verifyStudentCredentials(
     nisnOrNis: string,
-    birthDate: string
+    criteria: string | StudentCredentialCheckInput
   ): Promise<VerifiedStudentSession | null>;
 }
 
 function maskNisn(nisn: string): string {
   if (nisn.length <= 4) return "****";
   return `${"*".repeat(nisn.length - 4)}${nisn.slice(-4)}`;
+}
+
+function sanitizePostgrestSearch(raw?: string): string {
+  if (!raw) return "";
+  // Hapus karakter operator PostgREST (. , ( ) * %) agar aman dipakai pada filter .or()
+  return raw.replace(/[.,()*%\\]/g, " ").trim().slice(0, 80);
 }
 
 // Implementasi Mock untuk development lokal sebelum tabel asli Netri dihubungkan
@@ -56,12 +68,20 @@ export class MockNetriAdapter implements NetriDataAdapter {
   async listStudentsByClass(
     classId?: string,
     page = 1,
-    limit = FREE_TIER_BUDGET.DEFAULT_PAGE_SIZE
+    limit = FREE_TIER_BUDGET.DEFAULT_PAGE_SIZE,
+    search?: string
   ) {
     const safeLimit = Math.min(limit, FREE_TIER_BUDGET.MAX_PAGE_SIZE);
-    const filtered = classId
-      ? MOCK_NETRI_STUDENTS.filter((s) => s.classId === classId)
-      : [...MOCK_NETRI_STUDENTS];
+    const q = (search ?? "").trim().toLowerCase();
+    const filtered = MOCK_NETRI_STUDENTS.filter((s) => {
+      if (classId && s.classId !== classId) return false;
+      if (!q) return true;
+      return (
+        s.fullName.toLowerCase().includes(q) ||
+        (s.nis ?? "").toLowerCase().includes(q) ||
+        s.nisn.toLowerCase().includes(q)
+      );
+    });
     const start = (Math.max(1, page) - 1) * safeLimit;
 
     return {
@@ -72,14 +92,18 @@ export class MockNetriAdapter implements NetriDataAdapter {
 
   async verifyStudentCredentials(
     nisnOrNis: string,
-    birthDate: string
+    criteria: string | StudentCredentialCheckInput
   ): Promise<VerifiedStudentSession | null> {
-    const matched = MOCK_NETRI_STUDENTS.find(
-      (s) =>
-        s.isActive &&
-        (s.nisn === nisnOrNis || s.nis === nisnOrNis) &&
-        s.birthDate === birthDate
-    );
+    const opts: StudentCredentialCheckInput =
+      typeof criteria === "string" ? { birthDate: criteria } : criteria;
+
+    const matched = MOCK_NETRI_STUDENTS.find((s) => {
+      if (!s.isActive) return false;
+      if (s.nisn !== nisnOrNis && s.nis !== nisnOrNis) return false;
+      if (opts.classId && s.classId !== opts.classId) return false;
+      if (opts.birthDate && s.birthDate && s.birthDate !== opts.birthDate) return false;
+      return Boolean(opts.classId || opts.birthDate);
+    });
 
     if (!matched) return null;
 
@@ -90,7 +114,7 @@ export class MockNetriAdapter implements NetriDataAdapter {
       fullName: matched.fullName,
       className: matched.className,
       gradeLevel: matched.gradeLevel,
-      nisnMasked: maskNisn(matched.nisn),
+      nisnMasked: maskNisn(matched.nis ?? matched.nisn),
     };
   }
 }
@@ -131,7 +155,7 @@ export class SupabaseNetriAdapter implements NetriDataAdapter {
           "student_id, school_id, class_id, full_name, class_name, grade_level, academic_year, alfa_count, late_count, last_incident_date"
         )
         .order("alfa_count", { ascending: false })
-        .limit(20),
+        .limit(50),
     ]);
 
     if (schoolRes.error) throw schoolRes.error;
@@ -191,12 +215,14 @@ export class SupabaseNetriAdapter implements NetriDataAdapter {
   async listStudentsByClass(
     classId?: string,
     page = 1,
-    limit = FREE_TIER_BUDGET.DEFAULT_PAGE_SIZE
+    limit = FREE_TIER_BUDGET.DEFAULT_PAGE_SIZE,
+    search?: string
   ) {
     const supabase = this.getClient();
     const safeLimit = Math.min(limit, FREE_TIER_BUDGET.MAX_PAGE_SIZE);
     const from = (Math.max(1, page) - 1) * safeLimit;
     const to = from + safeLimit - 1;
+    const cleanSearch = sanitizePostgrestSearch(search);
 
     let query = supabase
       .from("v_netri_students")
@@ -204,11 +230,18 @@ export class SupabaseNetriAdapter implements NetriDataAdapter {
         "id, school_id, class_id, class_name, grade_level, nis, nisn, full_name, gender, birth_date, birth_place, religion, address, parent_name, parent_phone, photo_url, is_active",
         { count: "exact" }
       )
+      .order("class_name", { ascending: true })
       .order("full_name", { ascending: true })
       .range(from, to);
 
     if (classId) {
       query = query.eq("class_id", classId);
+    }
+
+    if (cleanSearch.length > 0) {
+      query = query.or(
+        `full_name.ilike.%${cleanSearch}%,nis.ilike.%${cleanSearch}%,nisn.ilike.%${cleanSearch}%`
+      );
     }
 
     const { data, count, error } = await query;
@@ -240,26 +273,38 @@ export class SupabaseNetriAdapter implements NetriDataAdapter {
 
   async verifyStudentCredentials(
     nisnOrNis: string,
-    birthDate: string
+    criteria: string | StudentCredentialCheckInput
   ): Promise<VerifiedStudentSession | null> {
-    // Validasi defensif agar filter PostgREST tidak pernah menerima karakter selain angka
-    if (!/^\d{5,20}$/.test(nisnOrNis)) {
+    if (!/^\d{4,20}$/.test(nisnOrNis)) {
       return null;
     }
+
+    const opts: StudentCredentialCheckInput =
+      typeof criteria === "string" ? { birthDate: criteria } : criteria;
+    if (!opts.classId && !opts.birthDate) {
+      return null;
+    }
+
     const supabase = this.getClient();
-    const { data, error } = await supabase
+    let query = supabase
       .from("v_netri_students")
-      .select("id, school_id, class_id, class_name, grade_level, nisn, full_name, birth_date")
+      .select(
+        "id, school_id, class_id, class_name, grade_level, nis, nisn, full_name, birth_date"
+      )
       .or(`nisn.eq.${nisnOrNis},nis.eq.${nisnOrNis}`)
-      .eq("is_active", true)
-      .limit(1)
-      .maybeSingle();
+      .eq("is_active", true);
+
+    if (opts.classId) {
+      query = query.eq("class_id", opts.classId);
+    }
+
+    const { data, error } = await query.limit(1).maybeSingle();
 
     if (error) throw error;
     if (!data) return null;
 
-    // Jika tanggal lahir sudah tersimpan di ekstensi BK, wajib cocok persis
-    if (data.birth_date && data.birth_date !== birthDate) {
+    // Jika siswa sudah punya birth_date di ekstensi BK dan tanggal lahir dikirim, wajib cocok
+    if (opts.birthDate && data.birth_date && data.birth_date !== opts.birthDate) {
       return null;
     }
 
@@ -270,7 +315,7 @@ export class SupabaseNetriAdapter implements NetriDataAdapter {
       fullName: data.full_name,
       className: data.class_name ?? "-",
       gradeLevel: (data.grade_level as GradeLevel) ?? "VII",
-      nisnMasked: maskNisn(data.nisn ?? nisnOrNis),
+      nisnMasked: maskNisn(data.nis ?? data.nisn ?? nisnOrNis),
     };
   }
 }

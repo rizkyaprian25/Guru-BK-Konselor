@@ -1,23 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Inbox, RefreshCw, WifiOff, CloudUpload } from "lucide-react";
+import { AlertCircle, CloudUpload, Inbox, RefreshCw, WifiOff } from "lucide-react";
 import {
   listPendingOfflineMutations,
   removeOfflineMutation,
 } from "@/core/offline/idb-queue";
 
-// 4 Keadaan Layar Standar (Loading Skeleton, Empty State, Error State, + Offline Sync Banner)
+// 4 Keadaan Layar Standar (Tema Terang Bersih, Bebas AI-Slop)
 
 export function LoadingSkeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div className="space-y-4" aria-busy="true" aria-label="Memuat data">
-      <div className="h-24 animate-pulse rounded-2xl bg-[var(--surface-muted)]" />
+      <div className="h-20 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
       <div className="grid gap-4 sm:grid-cols-2">
         {Array.from({ length: rows }).map((_, i) => (
           <div
             key={i}
-            className="h-28 animate-pulse rounded-2xl bg-[var(--surface-muted)]"
+            className="h-28 animate-pulse rounded-2xl border border-slate-200/80 bg-white"
           />
         ))}
       </div>
@@ -37,17 +37,19 @@ export function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-card)] p-8 text-center">
-      <Inbox className="mx-auto h-9 w-9 text-[var(--text-secondary)]" />
-      <h3 className="mt-3 text-base font-semibold">{title}</h3>
-      <p className="mx-auto mt-1 max-w-md text-sm text-[var(--text-secondary)]">
+    <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+      <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+        <Inbox className="h-5 w-5" />
+      </div>
+      <h3 className="mt-3 text-sm font-bold text-slate-900">{title}</h3>
+      <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
         {description}
       </p>
       {actionLabel && onAction && (
         <button
           type="button"
           onClick={onAction}
-          className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+          className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)]"
         >
           {actionLabel}
         </button>
@@ -64,20 +66,20 @@ export function ErrorState({
   onRetry?: () => void;
 }) {
   return (
-    <div className="rounded-2xl border border-red-300 bg-red-50/70 p-6 text-center dark:border-red-900 dark:bg-red-950/30">
-      <AlertCircle className="mx-auto h-8 w-8 text-red-600 dark:text-red-400" />
-      <h3 className="mt-2 text-base font-semibold text-red-900 dark:text-red-200">
-        Gagal Memuat Data
+    <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-6 text-center">
+      <AlertCircle className="mx-auto h-8 w-8 text-rose-600" />
+      <h3 className="mt-2 text-sm font-bold text-rose-900">
+        Kendala Memuat Data
       </h3>
-      <p className="mt-1 text-sm text-red-800 dark:text-red-300">{message}</p>
+      <p className="mt-1 text-xs text-rose-700">{message}</p>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
+          className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
         >
-          <RefreshCw className="h-4 w-4" />
-          Coba Lagi
+          <RefreshCw className="h-3.5 w-3.5" />
+          Muat Ulang
         </button>
       )}
     </div>
@@ -107,7 +109,6 @@ export function OfflineStatusBanner() {
             await removeOfflineMutation(item.idempotencyKey);
           }
         } catch {
-          // Biarkan tetap di antrean jika jaringan kembali terputus
           break;
         }
       }
@@ -143,18 +144,18 @@ export function OfflineStatusBanner() {
   }
 
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
       <div className="flex items-center gap-2 font-medium">
         {!isOnline ? (
           <>
-            <WifiOff className="h-4 w-4 shrink-0" />
+            <WifiOff className="h-4 w-4 shrink-0 text-amber-700" />
             <span>
-              Mode Offline Aktif — Perubahan &amp; draft tersimpan aman di perangkat ({pendingCount} antrean).
+              Mode Offline Aktif — Perubahan tersimpan aman di perangkat ({pendingCount} antrean).
             </span>
           </>
         ) : (
           <>
-            <CloudUpload className="h-4 w-4 shrink-0" />
+            <CloudUpload className="h-4 w-4 shrink-0 text-amber-700" />
             <span>Koneksi pulih — {pendingCount} data offline siap disinkronkan.</span>
           </>
         )}
@@ -165,7 +166,7 @@ export function OfflineStatusBanner() {
           type="button"
           disabled={syncing}
           onClick={() => void syncPendingQueue()}
-          className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+          className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white transition-colors hover:bg-amber-800 disabled:opacity-60"
         >
           {syncing ? "Menyinkronkan..." : "Sinkronkan Sekarang"}
         </button>

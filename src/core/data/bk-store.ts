@@ -163,12 +163,15 @@ export interface StoredWarningLetter {
   caseRecordId: string;
   studentId: string;
   studentName: string;
+  studentNis: string | null;
   className: string;
   parentName: string | null;
+  parentAddress: string | null;
   letterType: WarningLetterType;
   letterNumber: string;
   issuedDate: string;
   appointmentDatetime: string | null;
+  appointmentLocation: string | null;
   reasonSummary: string;
   idempotencyKey: string;
   createdAt: string;
@@ -422,12 +425,15 @@ function createInitialState(): BkMemoryState {
       caseRecordId: caseId,
       studentId: s5.id,
       studentName: s5.fullName,
+      studentNis: s5.nis,
       className: s5.className,
       parentName: s5.parentName,
+      parentAddress: s5.address,
       letterType: "surat_perjanjian",
       letterNumber: generateLetterNumber("surat_perjanjian", 1, "2026-08-25"),
       issuedDate: "2026-08-25",
       appointmentDatetime: null,
+      appointmentLocation: null,
       reasonSummary:
         "Komitmen perbaikan kedisiplinan kehadiran sekolah setelah tercatat 4 kali alfa di sistem absensi Netri.",
       idempotencyKey: "b1000000-0000-4000-8000-000000000001",
@@ -498,7 +504,7 @@ function createInitialState(): BkMemoryState {
       netriSchoolId: MOCK_SCHOOL_ID,
       agencyHeaderLine1: "PEMERINTAH KABUPATEN BOGOR",
       agencyHeaderLine2: "DINAS PENDIDIKAN",
-      principalTitleLabel: "Kepala Sekolah",
+      principalTitleLabel: "Kepala SMP Negeri 3 Cibungbulang",
       agencyLogoDataUri: null,
       schoolLogoDataUri: null,
       printSettings: {
@@ -511,12 +517,12 @@ function createInitialState(): BkMemoryState {
     counselorProfile: {
       id: "60000000-0000-4000-8000-000000000001",
       netriSchoolId: MOCK_SCHOOL_ID,
-      fullNameWithTitle: "Sari Wulandari, S.Pd",
-      signatureRoleLabel: "Guru BK",
+      fullNameWithTitle: "Nika Musrifah, S.Pd",
+      signatureRoleLabel: "Guru Bimbingan dan Konseling",
       schoolPosition: "Guru Bimbingan dan Konseling",
       idType: "NIP",
-      idNumber: "199204152019032008",
-      careerYears: 6,
+      idNumber: null,
+      careerYears: 5,
       role: "guru_bk",
       educationHistory: [{ degree: "S1", discipline: "Bimbingan dan Konseling" }],
     },
@@ -652,7 +658,8 @@ export async function getSchoolAndCounselorSettings(): Promise<{
       )
       .eq("netri_school_id", school.id)
       .eq("is_active", true)
-      .order("created_at", { ascending: true })
+      .order("netri_user_id", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ]);
@@ -680,7 +687,7 @@ export async function getSchoolAndCounselorSettings(): Promise<{
         netriSchoolId: school.id,
         agencyHeaderLine1: "PEMERINTAH KABUPATEN BOGOR",
         agencyHeaderLine2: "DINAS PENDIDIKAN",
-        principalTitleLabel: "Kepala Sekolah",
+        principalTitleLabel: "Kepala SMP Negeri 3 Cibungbulang",
         agencyLogoDataUri: null,
         schoolLogoDataUri: null,
         printSettings: {
@@ -710,12 +717,12 @@ export async function getSchoolAndCounselorSettings(): Promise<{
     : {
         id: "60000000-0000-4000-8000-000000000001",
         netriSchoolId: school.id,
-        fullNameWithTitle: "Guru BK SMP Negeri 3 Cibungbulang",
-        signatureRoleLabel: "Guru BK",
+        fullNameWithTitle: "Nika Musrifah, S.Pd",
+        signatureRoleLabel: "Guru Bimbingan dan Konseling",
         schoolPosition: "Guru Bimbingan dan Konseling",
         idType: "NIP",
         idNumber: null,
-        careerYears: 1,
+        careerYears: 5,
         role: "guru_bk",
         educationHistory: [{ degree: "S1", discipline: "Bimbingan dan Konseling" }],
       };
@@ -1518,8 +1525,11 @@ export async function listCasesAndLetters(): Promise<{
     const stu = studentsMap.get(row.netri_student_id);
     const payload = (row.letter_payload_json ?? {}) as {
       studentName?: string;
+      studentNis?: string | null;
       className?: string;
       parentName?: string | null;
+      parentAddress?: string | null;
+      appointmentLocation?: string | null;
       reasonSummary?: string;
     };
 
@@ -1528,12 +1538,15 @@ export async function listCasesAndLetters(): Promise<{
       caseRecordId: row.case_record_id,
       studentId: row.netri_student_id,
       studentName: payload.studentName ?? stu?.fullName ?? `Siswa (${row.netri_student_id})`,
+      studentNis: payload.studentNis ?? stu?.nis ?? null,
       className: payload.className ?? stu?.className ?? "-",
       parentName: payload.parentName ?? stu?.parentName ?? null,
+      parentAddress: payload.parentAddress ?? stu?.address ?? null,
       letterType: row.letter_type as WarningLetterType,
       letterNumber: row.letter_number,
       issuedDate: row.issued_date,
       appointmentDatetime: row.appointment_datetime,
+      appointmentLocation: payload.appointmentLocation ?? null,
       reasonSummary: payload.reasonSummary ?? "",
       idempotencyKey: row.idempotency_key,
       createdAt: row.created_at,
@@ -1699,12 +1712,15 @@ export async function createWarningLetter(
       caseRecordId: input.caseRecordId,
       studentId: student.id,
       studentName: student.fullName,
+      studentNis: student.nis,
       className: student.className,
-      parentName: student.parentName,
+      parentName: input.parentName?.trim() || student.parentName,
+      parentAddress: input.parentAddress?.trim() || student.address,
       letterType: input.letterType,
       letterNumber,
       issuedDate: input.issuedDate,
       appointmentDatetime: input.appointmentDatetime ?? null,
+      appointmentLocation: input.appointmentLocation?.trim() || "Ruang Bimbingan dan Konseling SMP Negeri 3 Cibungbulang",
       reasonSummary: input.reasonSummary,
       idempotencyKey: input.idempotencyKey,
       createdAt: new Date().toISOString(),
@@ -1733,8 +1749,11 @@ export async function createWarningLetter(
   if (existing) {
     const payload = (existing.letter_payload_json ?? {}) as {
       studentName?: string;
+      studentNis?: string | null;
       className?: string;
       parentName?: string | null;
+      parentAddress?: string | null;
+      appointmentLocation?: string | null;
       reasonSummary?: string;
     };
     return {
@@ -1742,12 +1761,15 @@ export async function createWarningLetter(
       caseRecordId: existing.case_record_id,
       studentId: existing.netri_student_id,
       studentName: payload.studentName ?? existing.netri_student_id,
+      studentNis: payload.studentNis ?? null,
       className: payload.className ?? "-",
       parentName: payload.parentName ?? null,
+      parentAddress: payload.parentAddress ?? null,
       letterType: existing.letter_type as WarningLetterType,
       letterNumber: existing.letter_number,
       issuedDate: existing.issued_date,
       appointmentDatetime: existing.appointment_datetime,
+      appointmentLocation: payload.appointmentLocation ?? null,
       reasonSummary: payload.reasonSummary ?? "",
       idempotencyKey: existing.idempotency_key,
       createdAt: existing.created_at,
@@ -1761,11 +1783,33 @@ export async function createWarningLetter(
 
   const seq = (countRes.count ?? 0) + 1;
   const letterNumber = generateLetterNumber(input.letterType, seq, input.issuedDate);
+  const resolvedParentName = input.parentName?.trim() || student.parentName;
+  const resolvedParentAddress = input.parentAddress?.trim() || student.address;
+  const resolvedAppointmentLocation =
+    input.appointmentLocation?.trim() ||
+    "Ruang Bimbingan dan Konseling SMP Negeri 3 Cibungbulang";
+
+  // Simpan nama/alamat orang tua yang diisi saat buat surat agar langsung tersimpan di ekstensi BK
+  if (input.parentName?.trim() || input.parentAddress?.trim()) {
+    await supabase.from("student_bk_extensions").upsert(
+      {
+        netri_student_id: student.id,
+        netri_school_id: student.schoolId,
+        ...(input.parentName?.trim() ? { parent_name: input.parentName.trim() } : {}),
+        ...(input.parentAddress?.trim() ? { address: input.parentAddress.trim() } : {}),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "netri_student_id" }
+    );
+  }
 
   const payloadJson = {
     studentName: student.fullName,
+    studentNis: student.nis,
     className: student.className,
-    parentName: student.parentName,
+    parentName: resolvedParentName,
+    parentAddress: resolvedParentAddress,
+    appointmentLocation: resolvedAppointmentLocation,
     reasonSummary: input.reasonSummary,
   };
 
@@ -1805,12 +1849,15 @@ export async function createWarningLetter(
     caseRecordId: created.case_record_id,
     studentId: created.netri_student_id,
     studentName: student.fullName,
+    studentNis: student.nis,
     className: student.className,
-    parentName: student.parentName,
+    parentName: resolvedParentName,
+    parentAddress: resolvedParentAddress,
     letterType: created.letter_type as WarningLetterType,
     letterNumber: created.letter_number,
     issuedDate: created.issued_date,
     appointmentDatetime: created.appointment_datetime,
+    appointmentLocation: resolvedAppointmentLocation,
     reasonSummary: input.reasonSummary,
     idempotencyKey: created.idempotency_key,
     createdAt: created.created_at,

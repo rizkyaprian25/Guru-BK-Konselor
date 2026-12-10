@@ -5,7 +5,9 @@ import type { SupportAssessmentResult, SupportInstrumentType } from "@/contracts
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
+import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface SupportResponseRow {
   id: string;
@@ -43,6 +45,7 @@ const TABS: Array<{ key: SupportInstrumentType; label: string; docTitle: string 
 
 // Halaman 4 Instrumen Pendukung Khusus SMP + Rekap PDF A4/F4 & Word (.docx)
 export default function GuruInstrumenSmpPage() {
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<SupportInstrumentType>("riasec");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -90,13 +93,10 @@ export default function GuruInstrumenSmpPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Instrumen Pendukung Siswa SMP</h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Hasil pemetaan otomatis untuk bimbingan pemilihan SMA/SMK/MA, gaya belajar,
-          ekstrakurikuler, dan tipe kepribadian remaja SMP.
-        </p>
-      </div>
+      <PageHeader
+        title="Instrumen Pendukung Siswa SMP"
+        description="Hasil pemetaan otomatis untuk bimbingan pemilihan SMA/SMK/MA, gaya belajar VAK, ekstrakurikuler, dan tipe kepribadian."
+      />
 
       <div className="flex flex-wrap gap-2">
         {TABS.map((tab) => (
@@ -166,6 +166,8 @@ export default function GuruInstrumenSmpPage() {
                   schoolName: docMeta.kop.schoolName,
                   schoolAddress: docMeta.kop.addressLine,
                   schoolContact: docMeta.kop.contactLine,
+                  agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+                  schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
                 },
                 documentTitle: activeTabMeta.docTitle,
                 documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
@@ -185,6 +187,7 @@ export default function GuruInstrumenSmpPage() {
                   cityAndDate,
                 },
               });
+              toast.success("Rekap instrumen pendukung (.docx) berhasil diunduh.");
             }}
           >
             <table>

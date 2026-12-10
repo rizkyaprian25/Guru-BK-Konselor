@@ -82,18 +82,25 @@ export const NetriAttendanceAlertSchema = z.object({
 
 export type NetriAttendanceAlert = z.infer<typeof NetriAttendanceAlertSchema>;
 
-// Payload verifikasi siswa di Portal Siswa (/akses-siswa) tanpa email dummy
-export const StudentVerifyInputSchema = z.object({
-  nisn: z
-    .string()
-    .trim()
-    .regex(/^\d{5,20}$/, "NIS/NISN harus berupa 5–20 digit angka."),
-  tanggalLahir: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal lahir wajib berformat YYYY-MM-DD."),
-  sessionCode: z.string().trim().max(16).optional(),
-});
+// Payload verifikasi siswa di Portal Siswa (/akses-siswa): pakai Kelas + NIS/NISN (atau Tanggal Lahir bila diisi)
+export const StudentVerifyInputSchema = z
+  .object({
+    nisn: z
+      .string()
+      .trim()
+      .regex(/^\d{4,20}$/, "NIS/NISN harus berupa 4–20 digit angka."),
+    classId: NetriIdSchema.optional(),
+    tanggalLahir: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal lahir wajib berformat YYYY-MM-DD.")
+      .optional(),
+    sessionCode: z.string().trim().max(16).optional(),
+  })
+  .refine((val) => Boolean(val.classId || val.tanggalLahir), {
+    message: "Pilih kelas Anda atau masukkan tanggal lahir untuk verifikasi.",
+    path: ["classId"],
+  });
 
 export type StudentVerifyInput = z.infer<typeof StudentVerifyInputSchema>;
 

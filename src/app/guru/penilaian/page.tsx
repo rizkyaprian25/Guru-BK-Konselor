@@ -6,7 +6,9 @@ import type { EvaluationRole } from "@/contracts";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
 import { PaperPreview } from "@/components/documents/paper-preview";
+import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface EvaluationItem {
   id: string;
@@ -32,6 +34,7 @@ const ROLE_LABELS: Record<EvaluationRole, string> = {
 
 // Halaman Rekap Penilaian Multi-Peran Pelayanan BK + Salin Tautan Angket
 export default function GuruPenilaianPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<EvaluationItem[]>([]);
@@ -69,6 +72,7 @@ export default function GuruPenilaianPage() {
     const url = `${window.location.origin}/form-penilaian?peran=${role}`;
     await navigator.clipboard.writeText(url);
     setCopiedRole(role);
+    toast.success(`Tautan angket ${ROLE_LABELS[role]} berhasil disalin.`);
     setTimeout(() => setCopiedRole(null), 2000);
   }
 
@@ -86,13 +90,10 @@ export default function GuruPenilaianPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Penilaian Pelayanan BK Multi-Peran</h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Bagikan tautan angket kepada siswa, orang tua, serta Kepala Sekolah / Guru Mapel untuk
-          mendukung bukti kinerja PKG &amp; Akreditasi SMP.
-        </p>
-      </div>
+      <PageHeader
+        title="Penilaian Pelayanan BK Multi-Peran"
+        description="Bagikan tautan angket kepada peserta didik, orang tua/wali, serta Kepala Sekolah dan Guru Mapel untuk bukti kinerja PKG dan Akreditasi."
+      />
 
       {/* Kartu Tautan & Ringkasan 3 Peran */}
       <section className="grid gap-4 md:grid-cols-3">
@@ -159,6 +160,8 @@ export default function GuruPenilaianPage() {
               schoolName: docMeta.kop.schoolName,
               schoolAddress: docMeta.kop.addressLine,
               schoolContact: docMeta.kop.contactLine,
+              agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+              schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
             },
             documentTitle: "LAPORAN EVALUASI KEPUASAN PELAYANAN BK",
             documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
@@ -177,6 +180,7 @@ export default function GuruPenilaianPage() {
               cityAndDate,
             },
           });
+          toast.success("Laporan Evaluasi Kepuasan Layanan (.docx) berhasil diunduh.");
         }}
       >
         <h3>1. Ringkasan Kepuasan Per Peran</h3>

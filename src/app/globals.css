@@ -1,17 +1,26 @@
 @import "tailwindcss";
 
-/* Lapisan 1 & 2: Token Desain Semantik (Editorial Calmness untuk Konseling Pendidikan + Dark Mode Parity) */
+/* Token Desain Editorial Akademik SMP Negeri 3 Cibungbulang (Strictly Light Mode) */
 :root {
-  --surface-canvas: #f4f6f5;
-  --surface-card: #ffffff;
-  --surface-muted: #e8eeec;
-  --text-primary: #0f1f1c;
-  --text-secondary: #475b56;
-  --border-subtle: #d5e0dd;
+  color-scheme: light;
 
-  --brand-primary: #0f766e;
-  --brand-primary-hover: #0d5e58;
-  --brand-soft: #ccfbf1;
+  --surface-canvas: #f8fafc;
+  --surface-card: #ffffff;
+  --surface-muted: #f1f5f9;
+  --surface-subtle: #f8fafc;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Biru Akademik selaras lambang Wicaksana Maya SMPN 3 Cibungbulang */
+  --brand-primary: #1e40af;
+  --brand-primary-hover: #1e3a8a;
+  --brand-soft: #eff6ff;
+  --brand-ring: rgba(30, 64, 175, 0.16);
 
   --urgency-critical: #dc2626;
   --urgency-high: #d97706;
@@ -19,24 +28,65 @@
   --urgency-low: #059669;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface-canvas: #0b1412;
-    --surface-card: #12201d;
-    --surface-muted: #192b27;
-    --text-primary: #ecf5f3;
-    --text-secondary: #a1b8b2;
-    --border-subtle: #243b36;
-
-    --brand-primary: #14b8a6;
-    --brand-primary-hover: #2dd4bf;
-    --brand-soft: #134e4a;
-  }
-}
-
 body {
   background-color: var(--surface-canvas);
   color: var(--text-primary);
-  font-family: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.font-doc-serif {
+  font-family: "Times New Roman", var(--font-doc-serif), Times, serif;
+}
+
+/* Microinteraction halus untuk tombol, input, & kartu interaktif */
+button,
+a,
+input,
+select,
+textarea {
+  transition:
+    background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+    color 150ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+    transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-slide {
+  animation: fadeSlideIn 180ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+/* Scrollbar terang rapi */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }

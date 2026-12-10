@@ -81,6 +81,9 @@ export const WarningLetterCreateSchema = z.object({
   letterType: WarningLetterTypeSchema,
   issuedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   appointmentDatetime: z.string().datetime().optional(),
+  appointmentLocation: z.string().trim().max(160).optional(),
+  parentName: z.string().trim().max(160).optional(),
+  parentAddress: z.string().trim().max(400).optional(),
   reasonSummary: z.string().trim().min(5).max(1500),
   idempotencyKey: IdempotencyKeySchema,
 });
