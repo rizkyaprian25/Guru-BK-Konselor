@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Copy, Check, ExternalLink } from "lucide-react";
+import { Check, Copy, Edit3, ExternalLink, Trash2 } from "lucide-react";
 import type { EvaluationRole } from "@/contracts";
 import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
@@ -42,6 +42,13 @@ export default function GuruPenilaianPage() {
   const [summaries, setSummaries] = useState<RoleSummary[]>([]);
   const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
   const [copiedRole, setCopiedRole] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState("");
+  const [editScore, setEditScore] = useState("4");
+  const [editComment, setEditComment] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -75,6 +82,59 @@ export default function GuruPenilaianPage() {
     setCopiedRole(role);
     toast.success(`Tautan angket ${ROLE_LABELS[role]} berhasil disalin.`);
     setTimeout(() => setCopiedRole(null), 2000);
+  }
+
+  async function handleSaveEdit(id: string) {
+    const scoreNum = Number(editScore);
+    if (Number.isNaN(scoreNum) || scoreNum < 1 || scoreNum > 4) {
+      toast.error("Skor harus berada antara 1.00 hingga 4.00.");
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const res = await fetch("/api/v1/evaluations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          respondentLabel: editLabel.trim(),
+          averageScore: scoreNum,
+          commentText: editComment.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal memperbarui respons.");
+      }
+      setEditingId(null);
+      toast.success("Data penilaian pelayanan berhasil diperbarui.");
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui data.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDeleteEvaluation(id: string) {
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/v1/evaluations?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal menghapus penilaian.");
+      }
+      setConfirmDeleteId(null);
+      if (editingId === id) setEditingId(null);
+      toast.success("Entri penilaian pelayanan berhasil dihapus.");
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus data.");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   if (loading) return <LoadingSkeleton rows={3} />;
@@ -152,6 +212,157 @@ export default function GuruPenilaianPage() {
           </article>
         ))}
       </section>
+
+      {items.length > 0 && (
+        <section className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <h2 className="text-sm font-bold text-slate-900">
+              Kelola Respons Penilaian ({items.length})
+            </h2>
+            <span className="text-xs text-slate-500">
+              Edit saran/skor atau hapus isian uji coba sebelum mencetak laporan.
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {items.map((it) => {
+              const isEditing = editingId === it.id;
+              const isConfirming = confirmDeleteId === it.id;
+              return (
+                <div key={it.id} className="py-3 first:pt-1 last:pb-1 text-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900">{it.respondentLabel}</span>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                          {ROLE_LABELS[it.role]}
+                        </span>
+                        <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-800">
+                          Skor {it.averageScore}/4
+                        </span>
+                      </div>
+                      <p className="text-slate-600">{it.commentText || "-"}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          if (isEditing) {
+                            setEditingId(null);
+                          } else {
+                            setEditingId(it.id);
+                            setEditLabel(it.respondentLabel);
+                            setEditScore(String(it.averageScore));
+                            setEditComment(it.commentText ?? "");
+                          }
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        {isEditing ? "Tutup Edit" : "Edit"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(null);
+                          setConfirmDeleteId(isConfirming ? null : it.id);
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+
+                  {isConfirming && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs text-rose-950">
+                      <span>
+                        Hapus respons penilaian dari <strong>{it.respondentLabel}</strong>?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={deletingId === it.id}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === it.id}
+                          onClick={() => void handleDeleteEvaluation(it.id)}
+                          className="min-h-[36px] rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-700"
+                        >
+                          {deletingId === it.id ? "Menghapus..." : "Ya, Hapus"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {isEditing && (
+                    <div className="mt-2.5 space-y-2.5 rounded-xl border border-blue-200 bg-slate-50/80 p-3.5">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                          <span>Nama / Label Responden</span>
+                          <input
+                            type="text"
+                            value={editLabel}
+                            onChange={(e) => setEditLabel(e.target.value)}
+                            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                          <span>Skor Rata-rata (1,00 – 4,00)</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="1"
+                            max="4"
+                            value={editScore}
+                            onChange={(e) => setEditScore(e.target.value)}
+                            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                          />
+                        </label>
+                      </div>
+                      <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                        <span>Saran / Apresiasi</span>
+                        <textarea
+                          rows={2}
+                          value={editComment}
+                          onChange={(e) => setEditComment(e.target.value)}
+                          className="rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-normal text-slate-900"
+                        />
+                      </label>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingEdit}
+                          onClick={() => void handleSaveEdit(it.id)}
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {savingEdit ? "Menyimpan..." : "Simpan"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <PaperPreview
         title="LAPORAN EVALUASI KEPUASAN PELAYANAN BIMBINGAN DAN KONSELING"

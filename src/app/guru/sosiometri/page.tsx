@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, FileDown } from "lucide-react";
+import { AlertCircle, FileDown, Trash2 } from "lucide-react";
 import type { NetriClass } from "@/contracts";
 import type { ClassSociogramResult, SociogramNode } from "@/core/domain/sociometry-engine";
 import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
@@ -35,6 +35,8 @@ export default function GuruSosiometriPage() {
   const [sociogram, setSociogram] = useState<ClassSociogramResult | null>(null);
   const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
   const [focusedStudentId, setFocusedStudentId] = useState<string | null>(null);
+  const [confirmResetStudentId, setConfirmResetStudentId] = useState<string | null>(null);
+  const [resettingStudent, setResettingStudent] = useState(false);
 
   const loadData = useCallback(async (classId?: string) => {
     setLoading(true);
@@ -264,48 +266,110 @@ export default function GuruSosiometriPage() {
                     #{focusedNode.indexNo} {focusedNode.fullName}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await exportDocumentToDocx({
-                      filename: `Kartu_Sosiometri_${focusedNode.fullName.replace(/\s+/g, "_")}`,
-                      paperSize: docMeta.printSettings.paperSize,
-                      kop: {
-                        agencyLine1: docMeta.kop.agencyLine1,
-                        agencyLine2: docMeta.kop.agencyLine2,
-                        schoolName: docMeta.kop.schoolName,
-                        schoolAddress: docMeta.kop.addressLine,
-                        schoolContact: docMeta.kop.contactLine,
-                        agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
-                        schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
-                      },
-                      documentTitle: "KARTU INDIVIDU SOSIOMETRI PESERTA DIDIK",
-                      documentSubtitle: `KELAS ${activeClass?.name ?? ""} — TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
-                      blocks: [
-                        {
-                          type: "paragraph",
-                          heading: "Identitas & Status Sosial",
-                          body: `Nama: ${focusedNode.fullName} | Nomor Urut: #${focusedNode.indexNo} | Status Kategori: ${focusedNode.statusCategory}.`,
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await exportDocumentToDocx({
+                        filename: `Kartu_Sosiometri_${focusedNode.fullName.replace(/\s+/g, "_")}`,
+                        paperSize: docMeta.printSettings.paperSize,
+                        kop: {
+                          agencyLine1: docMeta.kop.agencyLine1,
+                          agencyLine2: docMeta.kop.agencyLine2,
+                          schoolName: docMeta.kop.schoolName,
+                          schoolAddress: docMeta.kop.addressLine,
+                          schoolContact: docMeta.kop.contactLine,
+                          agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+                          schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
                         },
-                        {
-                          type: "paragraph",
-                          heading: "Analisis Pilihan Teman",
-                          body: `Dipilih oleh teman: ${focusedNode.chosenCount} kali | Ditolak/dihindari: ${focusedNode.rejectedCount} kali | Teman yang dipilih: ${focusedNode.chosenPeerNames.join(", ") || "Belum memilih"}.`,
+                        documentTitle: "KARTU INDIVIDU SOSIOMETRI PESERTA DIDIK",
+                        documentSubtitle: `KELAS ${activeClass?.name ?? ""} — TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
+                        blocks: [
+                          {
+                            type: "paragraph",
+                            heading: "Identitas & Status Sosial",
+                            body: `Nama: ${focusedNode.fullName} | Nomor Urut: #${focusedNode.indexNo} | Status Kategori: ${focusedNode.statusCategory}.`,
+                          },
+                          {
+                            type: "paragraph",
+                            heading: "Analisis Pilihan Teman",
+                            body: `Dipilih oleh teman: ${focusedNode.chosenCount} kali | Ditolak/dihindari: ${focusedNode.rejectedCount} kali | Teman yang dipilih: ${focusedNode.chosenPeerNames.join(", ") || "Belum memilih"}.`,
+                          },
+                        ],
+                        signature: {
+                          ...docMeta.signature,
+                          cityAndDate: `${schoolBundle.netriSchool.districtCity}, ${new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`,
                         },
-                      ],
-                      signature: {
-                        ...docMeta.signature,
-                        cityAndDate: `${schoolBundle.netriSchool.districtCity}, ${new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`,
-                      },
-                    });
-                    toast.success("Kartu Individu Sosiometri (.docx) berhasil diunduh.");
-                  }}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
-                >
-                  <FileDown className="h-4 w-4" />
-                  Unduh Kartu (.docx)
-                </button>
+                      });
+                      toast.success("Kartu Individu Sosiometri (.docx) berhasil diunduh.");
+                    }}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+                  >
+                    <FileDown className="h-4 w-4" />
+                    Unduh Kartu (.docx)
+                  </button>
+                  {focusedNode.chosenPeerNames.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmResetStudentId(
+                          confirmResetStudentId === focusedNode.studentId
+                            ? null
+                            : focusedNode.studentId
+                        )
+                      }
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Reset Isian
+                    </button>
+                  )}
+                </div>
               </div>
+              {confirmResetStudentId === focusedNode.studentId && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs text-rose-950">
+                  <span>
+                    Hapus isian sosiometri milik <strong>{focusedNode.fullName}</strong> agar dapat mengisi ulang?
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={resettingStudent}
+                      onClick={() => setConfirmResetStudentId(null)}
+                      className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resettingStudent}
+                      onClick={async () => {
+                        setResettingStudent(true);
+                        try {
+                          const res = await fetch(
+                            `/api/v1/sociometry?studentId=${encodeURIComponent(focusedNode.studentId)}&classId=${encodeURIComponent(selectedClassId)}`,
+                            { method: "DELETE" }
+                          );
+                          const json = await res.json();
+                          if (!res.ok || !json.success) {
+                            throw new Error(json.error?.message || "Gagal mereset isian sosiometri.");
+                          }
+                          setConfirmResetStudentId(null);
+                          toast.success(`Isian sosiometri ${focusedNode.fullName} berhasil dihapus.`);
+                          await loadData(selectedClassId);
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Gagal mereset isian.");
+                        } finally {
+                          setResettingStudent(false);
+                        }
+                      }}
+                      className="min-h-[36px] rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-700"
+                    >
+                      {resettingStudent ? "Menghapus..." : "Ya, Hapus"}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="mt-2">
                 Dipilih: <strong>{focusedNode.chosenCount}x</strong> • Ditolak:{" "}
                 <strong>{focusedNode.rejectedCount}x</strong> • Status:{" "}

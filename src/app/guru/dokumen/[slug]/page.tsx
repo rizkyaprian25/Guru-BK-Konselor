@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { FilePlus2, Lock, ShieldCheck } from "lucide-react";
+import { Check, Edit3, FilePlus2, Lock, ShieldCheck, Trash2, X } from "lucide-react";
 import type { PaperSize } from "@/contracts";
 import { findSmpDocumentModule } from "@/core/domain/smp-document-catalog";
-import type { StoredServiceDocument } from "@/core/data/bk-fase3-store";
+import type { DecryptedServiceDocument } from "@/core/data/bk-fase3-store";
 import { enqueueOfflineMutation } from "@/core/offline/idb-queue";
 import { cachedFetchJson } from "@/core/offline/client-cache";
 import {
@@ -55,7 +55,7 @@ export default function DynamicDocumentModulePage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [documents, setDocuments] = useState<StoredServiceDocument[]>([]);
+  const [documents, setDocuments] = useState<DecryptedServiceDocument[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>("");
   const [schoolMeta, setSchoolMeta] = useState<ReturnType<typeof buildDocumentMeta> | null>(
     null
@@ -69,6 +69,9 @@ export default function DynamicDocumentModulePage() {
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [confidentialNotes, setConfidentialNotes] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function loadAll() {
     if (!mod) return;
@@ -87,7 +90,7 @@ export default function DynamicDocumentModulePage() {
         throw new Error(docsJson.error?.message || "Gagal memuat arsip dokumen.");
       }
 
-      const list: StoredServiceDocument[] = docsJson.data ?? [];
+      const list: DecryptedServiceDocument[] = docsJson.data ?? [];
       setDocuments(list);
       if (list.length > 0 && !selectedDocId) {
         setSelectedDocId(list[0].id);
@@ -113,10 +116,87 @@ export default function DynamicDocumentModulePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mod?.slug]);
 
+  function resetDocForm() {
+    if (!mod) return;
+    setEditingDocId(null);
+    setTargetSubject("");
+    setConfidentialNotes("");
+    const cleared: Record<string, string> = {};
+    for (const f of mod.fields) {
+      cleared[f.key] = "";
+    }
+    setFieldValues(cleared);
+  }
+
+  function handleStartEdit(doc: DecryptedServiceDocument) {
+    setConfirmDeleteId(null);
+    setEditingDocId(doc.id);
+    setTargetSubject(doc.targetSubject);
+    setDocumentDate(doc.documentDate);
+    setFieldValues({ ...doc.fields });
+    setConfidentialNotes(doc.confidentialNotes ?? "");
+    if (typeof window !== "undefined") {
+      document.getElementById("form-dokumen-bk")?.scrollIntoView({ behavior: "smooth" });
+    }
+  }
+
+  async function handleDeleteDoc(id: string) {
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/v1/documents?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal menghapus arsip dokumen.");
+      }
+      setConfirmDeleteId(null);
+      if (editingDocId === id) resetDocForm();
+      if (selectedDocId === id) setSelectedDocId("");
+      toast.success("Arsip dokumen berhasil dihapus.");
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus dokumen.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!mod) return;
     setSaving(true);
+
+    if (editingDocId) {
+      try {
+        const res = await fetch("/api/v1/documents", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: editingDocId,
+            targetSubject,
+            documentDate,
+            fields: fieldValues,
+            confidentialNotes: confidentialNotes.trim(),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          throw new Error(json.error?.message || "Gagal memperbarui dokumen.");
+        }
+        const editedId = editingDocId;
+        resetDocForm();
+        setSelectedDocId(editedId);
+        toast.success("Perubahan dokumen layanan berhasil disimpan.");
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Gagal memperbarui dokumen.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const idempotencyKey = crypto.randomUUID();
     const payload = {
       moduleSlug: mod.slug,
@@ -140,13 +220,7 @@ export default function DynamicDocumentModulePage() {
         throw new Error(json.error?.message || "Gagal menyimpan dokumen.");
       }
 
-      setTargetSubject("");
-      setConfidentialNotes("");
-      const cleared: Record<string, string> = {};
-      for (const f of mod.fields) {
-        cleared[f.key] = "";
-      }
-      setFieldValues(cleared);
+      resetDocForm();
       setSelectedDocId(json.data.id);
       toast.success("Dokumen resmi berhasil disimpan ke arsip sekolah.");
       await loadAll();
@@ -181,7 +255,7 @@ export default function DynamicDocumentModulePage() {
   );
 
   async function handleExportDocx(
-    doc: StoredServiceDocument,
+    doc: DecryptedServiceDocument,
     paperSize?: PaperSize,
     cityAndDate?: string,
     orientation?: PaperOrientation
@@ -300,15 +374,21 @@ export default function DynamicDocumentModulePage() {
         <div className="space-y-6">
           {/* Card Formulir Lebar Penuh (Atas) */}
           <form
+            id="form-dokumen-bk"
             onSubmit={handleSubmit}
             className="w-full space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6 shadow-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 text-base font-bold text-slate-900">
                   <FilePlus2 className="h-4 w-4 text-[var(--brand-primary)]" />
-                  Buat Laporan Baru
+                  {editingDocId ? "Edit Dokumen Tersimpan" : "Buat Laporan Baru"}
                 </span>
+                {editingDocId && (
+                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                    Mode Edit
+                  </span>
+                )}
                 {isConfidentialDoc && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700">
                     <Lock className="h-3.5 w-3.5" />
@@ -316,14 +396,26 @@ export default function DynamicDocumentModulePage() {
                   </span>
                 )}
               </div>
-              {documents.length > 0 && (
-                <a
-                  href="#arsip-dokumen-bk"
-                  className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-[var(--brand-primary)] hover:bg-blue-50"
-                >
-                  Arsip &amp; Pratinjau ({documents.length}) ↓
-                </a>
-              )}
+              <div className="flex items-center gap-2">
+                {editingDocId && (
+                  <button
+                    type="button"
+                    onClick={resetDocForm}
+                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <X className="h-4 w-4" />
+                    Batal Edit
+                  </button>
+                )}
+                {documents.length > 0 && (
+                  <a
+                    href="#arsip-dokumen-bk"
+                    className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-[var(--brand-primary)] hover:bg-blue-50"
+                  >
+                    Arsip &amp; Pratinjau ({documents.length}) ↓
+                  </a>
+                )}
+              </div>
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
@@ -412,13 +504,27 @@ export default function DynamicDocumentModulePage() {
               </label>
             )}
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              {editingDocId && (
+                <button
+                  type="button"
+                  onClick={resetDocForm}
+                  className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={saving}
                 className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
               >
-                {saving ? "Menyimpan..." : "Simpan & Buat Pratinjau"}
+                {editingDocId && <Check className="h-4 w-4" />}
+                {saving
+                  ? "Menyimpan..."
+                  : editingDocId
+                    ? "Simpan Perubahan"
+                    : "Simpan & Buat Pratinjau"}
               </button>
             </div>
           </form>
@@ -437,22 +543,79 @@ export default function DynamicDocumentModulePage() {
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                   {documents.map((doc) => (
-                    <button
+                    <div
                       key={doc.id}
-                      type="button"
-                      onClick={() => setSelectedDocId(doc.id)}
-                      className={`min-h-[48px] w-full rounded-xl border p-3.5 text-left text-sm transition-all ${
+                      className={`rounded-xl border p-3.5 text-left text-sm transition-all ${
                         activeDoc?.id === doc.id
                           ? "border-[var(--brand-primary)] bg-blue-50 text-blue-950 shadow-xs"
                           : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
                       }`}
                     >
-                      <p className="font-bold">{doc.targetSubject}</p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {formatIndonesianDate(doc.documentDate)}
-                      </p>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDocId(doc.id)}
+                        className="w-full text-left"
+                      >
+                        <p className="font-bold">{doc.targetSubject}</p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {formatIndonesianDate(doc.documentDate)}
+                        </p>
+                      </button>
+                      <div className="mt-2.5 flex items-center gap-2 border-t border-slate-200/70 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDocId(doc.id);
+                            handleStartEdit(doc);
+                          }}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDeleteId(confirmDeleteId === doc.id ? null : doc.id)
+                          }
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Hapus
+                        </button>
+                      </div>
+                    </div>
                   ))}
+                </div>
+              )}
+
+              {confirmDeleteId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-sm text-rose-950">
+                  <span>
+                    Hapus dokumen{" "}
+                    <strong>
+                      {documents.find((d) => d.id === confirmDeleteId)?.targetSubject}
+                    </strong>{" "}
+                    dari arsip secara permanen?
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingId === confirmDeleteId}
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === confirmDeleteId}
+                      onClick={() => void handleDeleteDoc(confirmDeleteId)}
+                      className="min-h-[38px] rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700"
+                    >
+                      {deletingId === confirmDeleteId ? "Menghapus..." : "Ya, Hapus"}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

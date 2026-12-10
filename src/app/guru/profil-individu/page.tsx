@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Eye, FileBadge2, Search, X } from "lucide-react";
+import { Check, Edit3, Eye, FileBadge2, Search, Trash2, X } from "lucide-react";
 import type { ImuPdAnalysisResult, ImuPdItem } from "@/contracts";
 import { compareClassLabels } from "@/core/domain/class-order";
 import { cachedFetchJson } from "@/core/offline/client-cache";
@@ -49,6 +49,11 @@ export default function GuruProfilIndividuPage() {
   const [selectedRow, setSelectedRow] = useState<IndividualProfileRow | null>(null);
   const [classFilter, setClassFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editConcernDraft, setEditConcernDraft] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadProfiles = useCallback(async () => {
     setLoading(true);
@@ -86,6 +91,54 @@ export default function GuruProfilIndividuPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedRow]);
+
+  async function handleSaveConcernEdit(responseId: string) {
+    setSavingEdit(true);
+    try {
+      const res = await fetch("/api/v1/assessments/imupd", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          responseId,
+          freeTextConcern: editConcernDraft,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal memperbarui catatan siswa.");
+      }
+      setEditingId(null);
+      toast.success("Catatan asesmen IMU-PD berhasil diperbarui.");
+      await loadProfiles();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui catatan.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDeleteResponse(responseId: string) {
+    setDeletingId(responseId);
+    try {
+      const res = await fetch(
+        `/api/v1/assessments/imupd?id=${encodeURIComponent(responseId)}`,
+        { method: "DELETE" }
+      );
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal menghapus respons IMU-PD.");
+      }
+      setConfirmDeleteId(null);
+      if (editingId === responseId) setEditingId(null);
+      if (selectedRow?.id === responseId) setSelectedRow(null);
+      toast.success("Respons IMU-PD siswa berhasil dihapus.");
+      await loadProfiles();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus respons.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   if (loading) return <LoadingSkeleton rows={3} />;
   if (error || !schoolBundle) {
@@ -218,24 +271,112 @@ export default function GuruProfilIndividuPage() {
                 <span className="text-sm font-semibold text-[var(--brand-primary)]">
                   Rekomendasi: {row.analysis.recommendedService}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteId(null);
+                      if (editingId === row.id) {
+                        setEditingId(null);
+                      } else {
+                        setEditingId(row.id);
+                        setEditConcernDraft(row.freeTextConcern ?? "");
+                      }
+                    }}
+                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    {editingId === row.id ? "Tutup Edit" : "Edit Catatan"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setConfirmDeleteId(confirmDeleteId === row.id ? null : row.id);
+                    }}
+                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus
+                  </button>
                   <Link
                     href={`/guru/rapor-bk?studentId=${encodeURIComponent(row.studentId)}`}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    <FileBadge2 className="h-4 w-4" />
+                    <FileBadge2 className="h-3.5 w-3.5" />
                     Rapor BK
                   </Link>
                   <button
                     type="button"
                     onClick={() => setSelectedRow(row)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3.5 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
                   >
-                    <Eye className="h-4 w-4" />
+                    <Eye className="h-3.5 w-3.5" />
                     Pratinjau &amp; Cetak
                   </button>
                 </div>
               </div>
+
+              {confirmDeleteId === row.id && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs text-rose-950">
+                  <span>
+                    Hapus hasil isian IMU-PD milik <strong>{row.studentName}</strong>?
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingId === row.id}
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === row.id}
+                      onClick={() => void handleDeleteResponse(row.id)}
+                      className="min-h-[36px] rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-700"
+                    >
+                      {deletingId === row.id ? "Menghapus..." : "Ya, Hapus"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {editingId === row.id && (
+                <div className="mt-3 space-y-2.5 rounded-xl border border-blue-200 bg-slate-50/80 p-3.5">
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                    <span>
+                      Catatan / Curhat Tambahan ({row.studentName} — Nama &amp; NIS terkunci)
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={editConcernDraft}
+                      onChange={(e) => setEditConcernDraft(e.target.value)}
+                      placeholder="Tambahkan atau perbarui ringkasan curhat / catatan tindak lanjut konselor..."
+                      className="rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-normal text-slate-900"
+                    />
+                  </label>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={() => void handleSaveConcernEdit(row.id)}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {savingEdit ? "Menyimpan..." : "Simpan Catatan"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </article>
           ))}
         </div>

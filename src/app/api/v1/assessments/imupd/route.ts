@@ -5,12 +5,23 @@ import {
   requireGuruSession,
   requireSiswaOrGuruSession,
 } from "@/core/api/auth-guard";
-import { apiSuccess, handleRouteError } from "@/core/api/response";
 import {
+  apiSuccess,
+  handleRouteError,
+  parseDeleteUuidFromRequest,
+} from "@/core/api/response";
+import {
+  deleteImuPdResponse,
   getImuPdDataset,
   submitImuPdResponse,
+  updateImuPdResponse,
   upsertImuPdItem,
 } from "@/core/data/bk-store";
+
+const ResponsePatchSchema = z.object({
+  responseId: z.string().uuid(),
+  freeTextConcern: z.string().trim().max(2000),
+});
 
 const ItemUpsertSchema = z.object({
   id: z.string().uuid().optional(),
@@ -68,16 +79,43 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// Menambah atau memperbarui butir soal IMU-PD oleh Guru BK
+// Menambah/memperbarui butir soal IMU-PD ATAU menyunting catatan konselor pada respons siswa
 export async function PATCH(request: NextRequest) {
   try {
     const auth = await requireGuruSession(request);
     if (auth.response) return auth.response;
 
     const body: unknown = await request.json();
+    if (
+      typeof body === "object" &&
+      body !== null &&
+      "responseId" in body
+    ) {
+      const parsedResp = ResponsePatchSchema.parse(body);
+      return apiSuccess(
+        await updateImuPdResponse(parsedResp.responseId, {
+          freeTextConcern: parsedResp.freeTextConcern,
+        })
+      );
+    }
+
     const parsed = ItemUpsertSchema.parse(body);
     const item = await upsertImuPdItem(parsed);
     return apiSuccess(item);
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const auth = await requireGuruSession(request);
+    if (auth.response) return auth.response;
+
+    const idRes = await parseDeleteUuidFromRequest(request, "respons IMU-PD");
+    if ("response" in idRes) return idRes.response;
+
+    return apiSuccess(await deleteImuPdResponse(idRes.id));
   } catch (err) {
     return handleRouteError(err);
   }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { FileWarning, Plus, ShieldAlert, TrendingUp } from "lucide-react";
+import { Check, Edit3, FileWarning, Plus, ShieldAlert, Trash2, TrendingUp, X } from "lucide-react";
 import type {
   EscalationLevel,
   NetriClass,
@@ -259,6 +259,32 @@ export default function KasusSuratPage() {
   const [savingLetter, setSavingLetter] = useState(false);
   const [formTab, setFormTab] = useState<"catat" | "surat" | "arsip">("catat");
 
+  // State Edit & Hapus Kasus (Nama/NIS siswa tetap terkunci)
+  const [editingCaseId, setEditingCaseId] = useState<string | null>(null);
+  const [editCaseDate, setEditCaseDate] = useState("");
+  const [editCaseCategory, setEditCaseCategory] = useState("");
+  const [editCaseEscalation, setEditCaseEscalation] =
+    useState<EscalationLevel>("pembinaan_lisan");
+  const [editCaseStatus, setEditCaseStatus] =
+    useState<"aktif" | "dipantau" | "selesai">("aktif");
+  const [editCaseChronology, setEditCaseChronology] = useState("");
+  const [savingCaseEdit, setSavingCaseEdit] = useState(false);
+  const [confirmDeleteCaseId, setConfirmDeleteCaseId] = useState<string | null>(null);
+  const [deletingCaseId, setDeletingCaseId] = useState<string | null>(null);
+
+  // State Edit & Hapus Surat Resmi (Nama/NIS siswa tetap terkunci)
+  const [editingLetterId, setEditingLetterId] = useState<string | null>(null);
+  const [editLetterType, setEditLetterType] = useState<WarningLetterType>("panggilan_ortu");
+  const [editLetterIssuedDate, setEditLetterIssuedDate] = useState("");
+  const [editLetterParentName, setEditLetterParentName] = useState("");
+  const [editLetterParentAddress, setEditLetterParentAddress] = useState("");
+  const [editLetterApptLocal, setEditLetterApptLocal] = useState("");
+  const [editLetterApptLoc, setEditLetterApptLoc] = useState("");
+  const [editLetterReason, setEditLetterReason] = useState("");
+  const [savingLetterEdit, setSavingLetterEdit] = useState(false);
+  const [confirmDeleteLetterId, setConfirmDeleteLetterId] = useState<string | null>(null);
+  const [deletingLetterId, setDeletingLetterId] = useState<string | null>(null);
+
   async function loadAll() {
     setLoading(true);
     setError(null);
@@ -471,6 +497,154 @@ export default function KasusSuratPage() {
       toast.error(err instanceof Error ? err.message : "Gagal menerbitkan surat.");
     } finally {
       setSavingLetter(false);
+    }
+  }
+
+  function startEditCase(c: DecryptedCaseRecord) {
+    setConfirmDeleteCaseId(null);
+    setEditingCaseId(c.id);
+    setEditCaseDate(c.incidentDate);
+    setEditCaseCategory(c.caseCategory);
+    setEditCaseEscalation(c.escalationLevel);
+    setEditCaseStatus(c.followUpStatus);
+    setEditCaseChronology(c.chronology);
+  }
+
+  async function handleSaveCaseEdit(id: string) {
+    if (editCaseChronology.trim().length < 5) {
+      toast.error("Kronologi & rencana pendampingan minimal 5 karakter.");
+      return;
+    }
+    setSavingCaseEdit(true);
+    try {
+      const res = await fetch("/api/v1/cases", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          incidentDate: editCaseDate,
+          caseCategory: editCaseCategory.trim(),
+          escalationLevel: editCaseEscalation,
+          followUpStatus: editCaseStatus,
+          chronology: editCaseChronology.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal memperbarui kasus.");
+      }
+      setEditingCaseId(null);
+      toast.success("Catatan kasus pembinaan berhasil diperbarui.");
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui kasus.");
+    } finally {
+      setSavingCaseEdit(false);
+    }
+  }
+
+  async function handleDeleteCase(id: string) {
+    setDeletingCaseId(id);
+    try {
+      const res = await fetch(`/api/v1/cases?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal menghapus kasus.");
+      }
+      setConfirmDeleteCaseId(null);
+      if (editingCaseId === id) setEditingCaseId(null);
+      toast.success("Catatan kasus pembinaan berhasil dihapus.");
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus kasus.");
+    } finally {
+      setDeletingCaseId(null);
+    }
+  }
+
+  function startEditLetter(l: StoredWarningLetter) {
+    setConfirmDeleteLetterId(null);
+    setEditingLetterId(l.id);
+    setEditLetterType(l.letterType);
+    setEditLetterIssuedDate(l.issuedDate);
+    setEditLetterParentName(l.parentName ?? "");
+    setEditLetterParentAddress(l.parentAddress ?? "");
+    setEditLetterApptLocal(
+      l.appointmentDatetime
+        ? new Date(
+            new Date(l.appointmentDatetime).getTime() -
+              new Date(l.appointmentDatetime).getTimezoneOffset() * 60_000
+          )
+            .toISOString()
+            .slice(0, 16)
+        : ""
+    );
+    setEditLetterApptLoc(l.appointmentLocation ?? "Ruang Bimbingan dan Konseling");
+    setEditLetterReason(l.reasonSummary);
+  }
+
+  async function handleSaveLetterEdit(id: string) {
+    if (editLetterReason.trim().length < 5) {
+      toast.error("Uraian alasan & keperluan surat minimal 5 karakter.");
+      return;
+    }
+    setSavingLetterEdit(true);
+    try {
+      const res = await fetch("/api/v1/letters", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          letterType: editLetterType,
+          issuedDate: editLetterIssuedDate,
+          parentName: editLetterParentName.trim() || null,
+          parentAddress: editLetterParentAddress.trim() || null,
+          appointmentDatetime:
+            editLetterType === "panggilan_ortu" && editLetterApptLocal
+              ? new Date(editLetterApptLocal).toISOString()
+              : null,
+          appointmentLocation:
+            editLetterType === "panggilan_ortu"
+              ? editLetterApptLoc.trim() || null
+              : null,
+          reasonSummary: editLetterReason.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal memperbarui arsip surat.");
+      }
+      setEditingLetterId(null);
+      toast.success("Arsip surat resmi berhasil diperbarui.");
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui surat.");
+    } finally {
+      setSavingLetterEdit(false);
+    }
+  }
+
+  async function handleDeleteLetter(id: string) {
+    setDeletingLetterId(id);
+    try {
+      const res = await fetch(`/api/v1/letters?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal menghapus arsip surat.");
+      }
+      setConfirmDeleteLetterId(null);
+      if (editingLetterId === id) setEditingLetterId(null);
+      if (selectedLetterId === id) setSelectedLetterId("");
+      toast.success("Arsip surat resmi berhasil dihapus.");
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus surat.");
+    } finally {
+      setDeletingLetterId(null);
     }
   }
 
@@ -872,56 +1046,209 @@ export default function KasusSuratPage() {
                     />
                   ) : (
                     <div className="space-y-3">
-                      {cases.map((c) => (
-                        <div
-                          key={c.id}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/60 p-4 text-sm transition-colors hover:bg-white"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <p className="font-bold text-slate-900">
-                                {c.studentName}{" "}
-                                <span className="font-normal text-slate-500">
-                                  ({c.className})
+                      {cases.map((c) => {
+                        const isEditing = editingCaseId === c.id;
+                        const isConfirming = confirmDeleteCaseId === c.id;
+                        const isDeleting = deletingCaseId === c.id;
+                        const childLettersCount = letters.filter(
+                          (l) => l.caseRecordId === c.id
+                        ).length;
+
+                        return (
+                          <div
+                            key={c.id}
+                            className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/60 p-4 text-sm transition-colors hover:bg-white"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-slate-900">
+                                  {c.studentName}{" "}
+                                  <span className="font-normal text-slate-500">
+                                    ({c.className})
+                                  </span>
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-600">
+                                  {c.caseCategory} • {formatIndonesianDate(c.incidentDate)}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
+                                  {ESCALATION_LABELS[c.escalationLevel]}
                                 </span>
-                              </p>
-                              <p className="mt-0.5 text-xs text-slate-600">{c.caseCategory}</p>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() =>
+                                    isEditing ? setEditingCaseId(null) : startEditCase(c)
+                                  }
+                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                  {isEditing ? "Tutup Edit" : "Edit"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => {
+                                    setEditingCaseId(null);
+                                    setConfirmDeleteCaseId(isConfirming ? null : c.id);
+                                  }}
+                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Hapus
+                                </button>
+                              </div>
                             </div>
-                            <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
-                              {ESCALATION_LABELS[c.escalationLevel]}
-                            </span>
-                          </div>
-                          <p className="mt-2 text-sm leading-relaxed text-slate-700">
-                            {c.chronology}
-                          </p>
-                          <div className="mt-3 flex flex-wrap items-center gap-2">
-                            {c.followUpStatus !== "selesai" && (
+
+                            {isConfirming && (
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs text-rose-950">
+                                <span>
+                                  Hapus catatan kasus <strong>{c.studentName}</strong>
+                                  {childLettersCount > 0
+                                    ? ` beserta ${childLettersCount} surat resminya`
+                                    : ""}
+                                  ?
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => setConfirmDeleteCaseId(null)}
+                                    className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700"
+                                  >
+                                    Batal
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => void handleDeleteCase(c.id)}
+                                    className="min-h-[36px] rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-700"
+                                  >
+                                    {isDeleting ? "Menghapus..." : "Ya, Hapus"}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {isEditing ? (
+                              <div className="mt-3 space-y-3 rounded-xl border border-blue-200 bg-white p-3.5">
+                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                  <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                                    <span>Tanggal Kejadian</span>
+                                    <input
+                                      type="date"
+                                      value={editCaseDate}
+                                      onChange={(e) => setEditCaseDate(e.target.value)}
+                                      className="min-h-[42px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-sm font-normal text-slate-900"
+                                    />
+                                  </label>
+                                  <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                                    <span>Kategori Masalah</span>
+                                    <input
+                                      type="text"
+                                      value={editCaseCategory}
+                                      onChange={(e) => setEditCaseCategory(e.target.value)}
+                                      className="min-h-[42px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-sm font-normal text-slate-900"
+                                    />
+                                  </label>
+                                  <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                                    <span>Tahap Pembinaan</span>
+                                    <select
+                                      value={editCaseEscalation}
+                                      onChange={(e) =>
+                                        setEditCaseEscalation(e.target.value as EscalationLevel)
+                                      }
+                                      className="min-h-[42px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-sm font-normal text-slate-900"
+                                    >
+                                      {Object.entries(ESCALATION_LABELS).map(([k, v]) => (
+                                        <option key={k} value={k}>
+                                          {v}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                  <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                                    <span>Status Tindak Lanjut</span>
+                                    <select
+                                      value={editCaseStatus}
+                                      onChange={(e) =>
+                                        setEditCaseStatus(
+                                          e.target.value as "aktif" | "dipantau" | "selesai"
+                                        )
+                                      }
+                                      className="min-h-[42px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-sm font-normal text-slate-900"
+                                    >
+                                      <option value="aktif">Aktif</option>
+                                      <option value="dipantau">Dipantau</option>
+                                      <option value="selesai">Selesai</option>
+                                    </select>
+                                  </label>
+                                </div>
+                                <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                                  <span>Kronologi &amp; Rencana Pendampingan (Rahasia)</span>
+                                  <textarea
+                                    rows={3}
+                                    value={editCaseChronology}
+                                    onChange={(e) => setEditCaseChronology(e.target.value)}
+                                    className="rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-sm font-normal text-slate-900"
+                                  />
+                                </label>
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCaseId(null)}
+                                    className="min-h-[40px] rounded-lg border border-slate-300 px-3.5 text-xs font-semibold text-slate-700"
+                                  >
+                                    Batal
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingCaseEdit}
+                                    onClick={() => void handleSaveCaseEdit(c.id)}
+                                    className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    {savingCaseEdit ? "Menyimpan..." : "Simpan Perubahan"}
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
                               <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleEscalateCase(c.id)}
-                                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-amber-400 hover:text-amber-800"
-                                >
-                                  <TrendingUp className="h-3.5 w-3.5" />
-                                  Naikkan Tahap
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleEscalateCase(c.id, "selesai")}
-                                  className="inline-flex min-h-[40px] items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
-                                >
-                                  Tandai Selesai
-                                </button>
+                                <p className="mt-2 text-sm leading-relaxed text-slate-700">
+                                  {c.chronology}
+                                </p>
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
+                                  {c.followUpStatus !== "selesai" && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleEscalateCase(c.id)}
+                                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-amber-400 hover:text-amber-800"
+                                      >
+                                        <TrendingUp className="h-3.5 w-3.5" />
+                                        Naikkan Tahap
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleEscalateCase(c.id, "selesai")}
+                                        className="inline-flex min-h-[40px] items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                                      >
+                                        Tandai Selesai
+                                      </button>
+                                    </>
+                                  )}
+                                  {c.followUpStatus === "selesai" && (
+                                    <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                                      Pembinaan Selesai
+                                    </span>
+                                  )}
+                                </div>
                               </>
                             )}
-                            {c.followUpStatus === "selesai" && (
-                              <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-                                Pembinaan Selesai
-                              </span>
-                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -946,22 +1273,203 @@ export default function KasusSuratPage() {
                 ) : (
                   <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {letters.map((l) => (
-                      <button
+                      <div
                         key={l.id}
-                        type="button"
-                        onClick={() => setSelectedLetterId(l.id)}
-                        className={`min-h-[48px] rounded-xl border px-4 py-2.5 text-left text-sm font-semibold transition-all ${
+                        className={`rounded-xl border px-4 py-3 text-left text-sm transition-all ${
                           selectedLetter?.id === l.id
-                            ? "border-[var(--brand-primary)] bg-blue-50 text-blue-900 shadow-xs"
+                            ? "border-[var(--brand-primary)] bg-blue-50 text-blue-950 shadow-xs"
                             : "border-[var(--border-subtle)] bg-slate-50 text-slate-700 hover:bg-white"
                         }`}
                       >
-                        <span className="block font-bold">{l.letterNumber}</span>
-                        <span className="block text-xs font-normal text-slate-600">
-                          {l.studentName} • {LETTER_TYPE_LABELS[l.letterType]}
-                        </span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLetterId(l.id)}
+                          className="w-full text-left"
+                        >
+                          <span className="block font-bold">{l.letterNumber}</span>
+                          <span className="block text-xs font-normal text-slate-600">
+                            {l.studentName} • {LETTER_TYPE_LABELS[l.letterType]}
+                          </span>
+                        </button>
+                        <div className="mt-2 flex items-center gap-2 border-t border-slate-200/70 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedLetterId(l.id);
+                              startEditLetter(l);
+                            }}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedLetterId(l.id);
+                              setEditingLetterId(null);
+                              setConfirmDeleteLetterId(
+                                confirmDeleteLetterId === l.id ? null : l.id
+                              );
+                            }}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Hapus
+                          </button>
+                        </div>
+                      </div>
                     ))}
+                  </div>
+                )}
+
+                {/* Konfirmasi Hapus Aman Inline Surat Resmi */}
+                {confirmDeleteLetterId && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-sm text-rose-950">
+                    <span>
+                      Hapus arsip surat{" "}
+                      <strong>
+                        {letters.find((x) => x.id === confirmDeleteLetterId)?.letterNumber}
+                      </strong>{" "}
+                      secara permanen?
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={deletingLetterId === confirmDeleteLetterId}
+                        onClick={() => setConfirmDeleteLetterId(null)}
+                        className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingLetterId === confirmDeleteLetterId}
+                        onClick={() => void handleDeleteLetter(confirmDeleteLetterId)}
+                        className="min-h-[38px] rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700"
+                      >
+                        {deletingLetterId === confirmDeleteLetterId ? "Menghapus..." : "Ya, Hapus"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Panel Edit Inline Surat Resmi (Identitas Siswa Tetap Terkunci) */}
+                {editingLetterId && (
+                  <div className="mt-4 space-y-3 rounded-xl border border-blue-200 bg-slate-50/80 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                      <span className="text-sm font-bold text-slate-900">
+                        Edit Surat{" "}
+                        {letters.find((x) => x.id === editingLetterId)?.letterNumber} —{" "}
+                        {letters.find((x) => x.id === editingLetterId)?.studentName} (Nama/NIS terkunci)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingLetterId(null)}
+                        className="text-slate-500 hover:text-slate-800"
+                        aria-label="Tutup panel edit surat"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                        <span>Jenis Surat Resmi</span>
+                        <select
+                          value={editLetterType}
+                          onChange={(e) =>
+                            setEditLetterType(e.target.value as WarningLetterType)
+                          }
+                          className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                        >
+                          {Object.entries(LETTER_TYPE_LABELS).map(([k, label]) => (
+                            <option key={k} value={k}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                        <span>Tanggal Surat</span>
+                        <input
+                          type="date"
+                          value={editLetterIssuedDate}
+                          onChange={(e) => setEditLetterIssuedDate(e.target.value)}
+                          className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                        <span>Nama Orang Tua / Wali</span>
+                        <input
+                          type="text"
+                          value={editLetterParentName}
+                          onChange={(e) => setEditLetterParentName(e.target.value)}
+                          className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                        <span>Alamat Orang Tua / Wali</span>
+                        <input
+                          type="text"
+                          value={editLetterParentAddress}
+                          onChange={(e) => setEditLetterParentAddress(e.target.value)}
+                          className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                        />
+                      </label>
+                    </div>
+
+                    {editLetterType === "panggilan_ortu" && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                          <span>Jadwal Pertemuan</span>
+                          <input
+                            type="datetime-local"
+                            value={editLetterApptLocal}
+                            onChange={(e) => setEditLetterApptLocal(e.target.value)}
+                            className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                          <span>Lokasi Pertemuan</span>
+                          <input
+                            type="text"
+                            value={editLetterApptLoc}
+                            onChange={(e) => setEditLetterApptLoc(e.target.value)}
+                            className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal text-slate-900"
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                      <span>Uraian Alasan &amp; Keperluan Surat</span>
+                      <textarea
+                        rows={3}
+                        value={editLetterReason}
+                        onChange={(e) => setEditLetterReason(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-normal text-slate-900"
+                      />
+                    </label>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingLetterId(null)}
+                        className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingLetterEdit}
+                        onClick={() => void handleSaveLetterEdit(editingLetterId)}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-4 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {savingLetterEdit ? "Menyimpan..." : "Simpan Perubahan"}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

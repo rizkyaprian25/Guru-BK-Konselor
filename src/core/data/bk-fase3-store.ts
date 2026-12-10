@@ -15,6 +15,7 @@ import {
   MOCK_NETRI_SCHOOL,
   MOCK_NETRI_STUDENTS,
 } from "./mock-netri-seed";
+import { EntityNotFoundError } from "@/core/api/response";
 import {
   getImuPdDataset,
   listCasesAndLetters,
@@ -94,6 +95,18 @@ export interface StoredEvaluationRecord {
   commentText: string;
   idempotencyKey: string;
   submittedAt: string;
+}
+
+export interface DecryptedServiceDocument {
+  id: string;
+  moduleSlug: string;
+  category: ServiceDocumentCategory;
+  title: string;
+  targetSubject: string;
+  documentDate: string;
+  fields: Record<string, string>;
+  confidentialNotes: string;
+  createdAt: string;
 }
 
 export interface StoredServiceDocument {
@@ -510,6 +523,79 @@ export async function submitSupportAssessment(
   };
 }
 
+export async function updateSupportAssessment(
+  id: string,
+  patch: { smpRecommendation: string }
+): Promise<{ id: string; smpRecommendation: string }> {
+  const cleanRec = patch.smpRecommendation.trim();
+  if (!isSupabaseMode()) {
+    const st = getFase3State();
+    const target = st.supportResponses.find((r) => r.id === id);
+    if (!target) {
+      throw new EntityNotFoundError("Respons instrumen pendukung tidak ditemukan.");
+    }
+    target.result = {
+      ...target.result,
+      smpRecommendation: cleanRec,
+    };
+    return { id: target.id, smpRecommendation: cleanRec };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data: existing, error: findErr } = await supabase
+    .from("support_assessment_responses")
+    .select("id, result_json")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (findErr) throw findErr;
+  if (!existing) {
+    throw new EntityNotFoundError("Respons instrumen pendukung tidak ditemukan.");
+  }
+
+  const currentResult = (existing.result_json ?? {}) as SupportAssessmentResult;
+  const nextResult: SupportAssessmentResult = {
+    ...currentResult,
+    smpRecommendation: cleanRec,
+  };
+
+  const { error } = await supabase
+    .from("support_assessment_responses")
+    .update({ result_json: nextResult })
+    .eq("id", id);
+
+  if (error) throw error;
+  return { id: existing.id, smpRecommendation: cleanRec };
+}
+
+export async function deleteSupportAssessment(
+  id: string
+): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getFase3State();
+    const before = st.supportResponses.length;
+    st.supportResponses = st.supportResponses.filter((r) => r.id !== id);
+    if (st.supportResponses.length === before) {
+      throw new EntityNotFoundError("Respons instrumen pendukung tidak ditemukan.");
+    }
+    return { deleted: true, id };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("support_assessment_responses")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new EntityNotFoundError("Respons instrumen pendukung tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
+}
+
 export async function getSociometryByClass(classId?: string) {
   if (!isSupabaseMode()) {
     const targetClass =
@@ -681,6 +767,42 @@ export async function submitSociometry(input: SociometrySubmitInput) {
   };
 }
 
+export async function deleteSociometryResponse(
+  studentId: string,
+  classId?: string
+): Promise<{ deleted: true; studentId: string }> {
+  if (!isSupabaseMode()) {
+    const st = getFase3State();
+    const before = st.sociometryRecords.length;
+    st.sociometryRecords = st.sociometryRecords.filter(
+      (r) =>
+        !(
+          r.studentId === studentId &&
+          (classId ? r.classId === classId : true)
+        )
+    );
+    if (st.sociometryRecords.length === before) {
+      throw new EntityNotFoundError("Isian sosiometri siswa tidak ditemukan.");
+    }
+    return { deleted: true, studentId };
+  }
+
+  const supabase = getBkSupabaseClient();
+  let query = supabase
+    .from("sociometry_responses")
+    .delete()
+    .eq("netri_student_id", studentId);
+  if (classId) {
+    query = query.eq("netri_class_id", classId);
+  }
+  const { data, error } = await query.select("id");
+  if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new EntityNotFoundError("Isian sosiometri siswa tidak ditemukan.");
+  }
+  return { deleted: true, studentId };
+}
+
 function summarizeEvaluationsByRole(items: StoredEvaluationRecord[]) {
   const roles: readonly EvaluationRole[] = ["siswa", "orang_tua", "kepala_guru"];
 
@@ -828,6 +950,99 @@ export async function submitServiceEvaluation(
   };
 }
 
+export async function updateServiceEvaluation(
+  id: string,
+  patch: {
+    respondentLabel?: string;
+    commentText?: string;
+    averageScore?: number;
+  }
+): Promise<StoredEvaluationRecord> {
+  if (!isSupabaseMode()) {
+    const st = getFase3State();
+    const target = st.evaluations.find((e) => e.id === id);
+    if (!target) {
+      throw new EntityNotFoundError("Data penilaian pelayanan tidak ditemukan.");
+    }
+    if (patch.respondentLabel !== undefined) {
+      target.respondentLabel = patch.respondentLabel.trim();
+    }
+    if (patch.commentText !== undefined) {
+      target.commentText = patch.commentText.trim();
+    }
+    if (patch.averageScore !== undefined) {
+      target.averageScore = Number(patch.averageScore.toFixed(2));
+    }
+    return target;
+  }
+
+  const supabase = getBkSupabaseClient();
+  const dbPatch: Record<string, unknown> = {};
+  if (patch.respondentLabel !== undefined) {
+    dbPatch.respondent_label = patch.respondentLabel.trim();
+  }
+  if (patch.commentText !== undefined) {
+    dbPatch.comment_text = patch.commentText.trim();
+  }
+  if (patch.averageScore !== undefined) {
+    dbPatch.average_score = Number(patch.averageScore.toFixed(2));
+  }
+
+  const { data: updated, error } = await supabase
+    .from("service_evaluations")
+    .update(dbPatch)
+    .eq("id", id)
+    .select(
+      "id, role, academic_year, respondent_label, scores_json, average_score, comment_text, idempotency_key, submitted_at"
+    )
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!updated) {
+    throw new EntityNotFoundError("Data penilaian pelayanan tidak ditemukan.");
+  }
+
+  return {
+    id: updated.id,
+    role: updated.role as EvaluationRole,
+    academicYear: updated.academic_year,
+    respondentLabel: updated.respondent_label,
+    scores: (updated.scores_json ?? {}) as Record<string, number>,
+    averageScore: Number(updated.average_score),
+    commentText: updated.comment_text ?? "",
+    idempotencyKey: updated.idempotency_key,
+    submittedAt: updated.submitted_at,
+  };
+}
+
+export async function deleteServiceEvaluation(
+  id: string
+): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getFase3State();
+    const before = st.evaluations.length;
+    st.evaluations = st.evaluations.filter((e) => e.id !== id);
+    if (st.evaluations.length === before) {
+      throw new EntityNotFoundError("Data penilaian pelayanan tidak ditemukan.");
+    }
+    return { deleted: true, id };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("service_evaluations")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new EntityNotFoundError("Data penilaian pelayanan tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
+}
+
 export async function listServiceDocuments(moduleSlug?: string) {
   const key = getRuntimeKey();
 
@@ -969,6 +1184,113 @@ export async function createServiceDocument(input: ServiceDocumentCreateInput) {
     confidentialNotes: input.confidentialNotes?.trim() ?? "",
     createdAt: created.created_at,
   };
+}
+
+export async function updateServiceDocument(
+  id: string,
+  patch: {
+    targetSubject?: string;
+    documentDate?: string;
+    fields?: Record<string, string>;
+    confidentialNotes?: string;
+  }
+) {
+  const key = getRuntimeKey();
+
+  if (!isSupabaseMode()) {
+    const st = getFase3State();
+    const target = st.serviceDocuments.find((d) => d.id === id);
+    if (!target) {
+      throw new EntityNotFoundError("Arsip dokumen layanan tidak ditemukan.");
+    }
+    if (patch.targetSubject !== undefined) target.targetSubject = patch.targetSubject;
+    if (patch.documentDate !== undefined) target.documentDate = patch.documentDate;
+    if (patch.fields !== undefined) target.fields = patch.fields;
+    if (patch.confidentialNotes !== undefined) {
+      const cleanNote = patch.confidentialNotes.trim();
+      target.confidentialNotesEnc = cleanNote
+        ? encryptSensitiveText(cleanNote, key)
+        : null;
+    }
+
+    return {
+      id: target.id,
+      moduleSlug: target.moduleSlug,
+      category: target.category,
+      title: target.title,
+      targetSubject: target.targetSubject,
+      documentDate: target.documentDate,
+      fields: target.fields,
+      confidentialNotes: safeDecrypt(target.confidentialNotesEnc, key),
+      createdAt: target.createdAt,
+    };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const dbPatch: Record<string, unknown> = {};
+  if (patch.targetSubject !== undefined) dbPatch.target_subject = patch.targetSubject;
+  if (patch.documentDate !== undefined) dbPatch.document_date = patch.documentDate;
+  if (patch.fields !== undefined) dbPatch.payload_json = patch.fields;
+  if (patch.confidentialNotes !== undefined) {
+    const cleanNote = patch.confidentialNotes.trim();
+    dbPatch.confidential_notes_enc = cleanNote
+      ? encryptSensitiveText(cleanNote, key)
+      : null;
+  }
+
+  const { data: updated, error } = await supabase
+    .from("service_documents")
+    .update(dbPatch)
+    .eq("id", id)
+    .select(
+      "id, module_slug, category, title, target_subject, document_date, payload_json, confidential_notes_enc, created_at"
+    )
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!updated) {
+    throw new EntityNotFoundError("Arsip dokumen layanan tidak ditemukan.");
+  }
+
+  return {
+    id: updated.id,
+    moduleSlug: updated.module_slug,
+    category: updated.category as ServiceDocumentCategory,
+    title: updated.title,
+    targetSubject: updated.target_subject,
+    documentDate: updated.document_date,
+    fields: (updated.payload_json ?? {}) as Record<string, string>,
+    confidentialNotes: safeDecrypt(updated.confidential_notes_enc, key),
+    createdAt: updated.created_at,
+  };
+}
+
+export async function deleteServiceDocument(
+  id: string
+): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getFase3State();
+    const before = st.serviceDocuments.length;
+    st.serviceDocuments = st.serviceDocuments.filter((d) => d.id !== id);
+    if (st.serviceDocuments.length === before) {
+      throw new EntityNotFoundError("Arsip dokumen layanan tidak ditemukan.");
+    }
+    return { deleted: true, id };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("service_documents")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new EntityNotFoundError("Arsip dokumen layanan tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
 }
 
 // Menggabungkan profil menyeluruh Rapor BK & Buku Pribadi Siswa dari Netri + Fase 1 + Fase 3

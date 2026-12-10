@@ -38,6 +38,7 @@ import {
   listNetriClassesFromSupabase,
   listNetriTeachersFromSupabase,
 } from "./supabase-admin";
+import { EntityNotFoundError } from "@/core/api/response";
 import { calculateImuPdProfile } from "@/core/domain/imupd-scoring";
 import { generateLetterNumber, getNextEscalationLevel } from "@/core/domain/escalation-sp";
 import { decryptSensitiveText, encryptSensitiveText } from "@/core/security/crypto";
@@ -1162,6 +1163,72 @@ export async function upsertImuPdItem(
   };
 }
 
+export async function updateImuPdResponse(
+  id: string,
+  patch: { freeTextConcern: string }
+): Promise<{ id: string; freeTextConcern: string }> {
+  const encKey = getRuntimeEncryptionKey();
+  const cleanConcern = patch.freeTextConcern.trim();
+
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const target = st.imuPdResponses.find((r) => r.id === id);
+    if (!target) {
+      throw new EntityNotFoundError("Respons asesmen IMU-PD tidak ditemukan.");
+    }
+    target.freeTextConcernEnc = cleanConcern
+      ? encryptSensitiveText(cleanConcern, encKey)
+      : null;
+    return { id: target.id, freeTextConcern: cleanConcern };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("assessment_responses")
+    .update({
+      free_text_concern_enc: cleanConcern
+        ? encryptSensitiveText(cleanConcern, encKey)
+        : null,
+    })
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new EntityNotFoundError("Respons asesmen IMU-PD tidak ditemukan.");
+  }
+  return { id: data.id, freeTextConcern: cleanConcern };
+}
+
+export async function deleteImuPdResponse(
+  id: string
+): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const before = st.imuPdResponses.length;
+    st.imuPdResponses = st.imuPdResponses.filter((r) => r.id !== id);
+    if (st.imuPdResponses.length === before) {
+      throw new EntityNotFoundError("Respons asesmen IMU-PD tidak ditemukan.");
+    }
+    return { deleted: true, id };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("assessment_responses")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new EntityNotFoundError("Respons asesmen IMU-PD tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
+}
+
 export async function listCounselingRequests(): Promise<DecryptedCounselingRequest[]> {
   const encKey = getRuntimeEncryptionKey();
 
@@ -1806,60 +1873,141 @@ export async function createCaseRecord(input: CaseRecordCreate) {
   };
 }
 
-export async function escalateCaseRecord(
-  id: string,
-  followUpStatus?: "aktif" | "dipantau" | "selesai"
-) {
+export interface CaseRecordPatchInput {
+  incidentDate?: string;
+  caseCategory?: string;
+  chronology?: string;
+  escalationLevel?: EscalationLevel;
+  followUpStatus?: "aktif" | "dipantau" | "selesai";
+}
+
+export async function updateCaseRecord(id: string, patch: CaseRecordPatchInput) {
+  const encKey = getRuntimeEncryptionKey();
+  const now = new Date().toISOString();
+
   if (!isSupabaseMode()) {
     const st = getState();
     const target = st.caseRecords.find((c) => c.id === id);
     if (!target) {
-      throw new Error("Catatan kasus tidak ditemukan.");
+      throw new EntityNotFoundError("Catatan kasus tidak ditemukan.");
     }
-    if (!followUpStatus) {
-      target.escalationLevel = getNextEscalationLevel(target.escalationLevel);
-    } else {
-      target.followUpStatus = followUpStatus;
+    if (patch.incidentDate !== undefined) target.incidentDate = patch.incidentDate;
+    if (patch.caseCategory !== undefined) target.caseCategory = patch.caseCategory;
+    if (patch.chronology !== undefined) {
+      target.chronologyEnc = encryptSensitiveText(patch.chronology, encKey);
     }
-    target.updatedAt = new Date().toISOString();
-    return target;
+    if (patch.escalationLevel !== undefined) target.escalationLevel = patch.escalationLevel;
+    if (patch.followUpStatus !== undefined) target.followUpStatus = patch.followUpStatus;
+    target.updatedAt = now;
+
+    return {
+      id: target.id,
+      incidentDate: target.incidentDate,
+      caseCategory: target.caseCategory,
+      chronology: safeDecrypt(target.chronologyEnc, encKey),
+      escalationLevel: target.escalationLevel,
+      followUpStatus: target.followUpStatus,
+      updatedAt: target.updatedAt,
+    };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const dbPatch: Record<string, unknown> = { updated_at: now };
+  if (patch.incidentDate !== undefined) dbPatch.incident_date = patch.incidentDate;
+  if (patch.caseCategory !== undefined) dbPatch.case_category = patch.caseCategory;
+  if (patch.chronology !== undefined) {
+    dbPatch.chronology_enc = encryptSensitiveText(patch.chronology, encKey);
+  }
+  if (patch.escalationLevel !== undefined) dbPatch.escalation_level = patch.escalationLevel;
+  if (patch.followUpStatus !== undefined) dbPatch.follow_up_status = patch.followUpStatus;
+
+  const { data: updated, error } = await supabase
+    .from("case_records")
+    .update(dbPatch)
+    .eq("id", id)
+    .select(
+      "id, incident_date, case_category, chronology_enc, escalation_level, follow_up_status, updated_at"
+    )
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!updated) {
+    throw new EntityNotFoundError("Catatan kasus tidak ditemukan.");
+  }
+  return {
+    id: updated.id,
+    incidentDate: updated.incident_date as string,
+    caseCategory: updated.case_category as string,
+    chronology: safeDecrypt(updated.chronology_enc, encKey),
+    escalationLevel: updated.escalation_level as EscalationLevel,
+    followUpStatus: updated.follow_up_status as "aktif" | "dipantau" | "selesai",
+    updatedAt: updated.updated_at as string,
+  };
+}
+
+export async function escalateCaseRecord(
+  id: string,
+  followUpStatus?: "aktif" | "dipantau" | "selesai"
+) {
+  if (followUpStatus) {
+    return updateCaseRecord(id, { followUpStatus });
+  }
+
+  if (!isSupabaseMode()) {
+    const target = getState().caseRecords.find((c) => c.id === id);
+    if (!target) {
+      throw new EntityNotFoundError("Catatan kasus tidak ditemukan.");
+    }
+    return updateCaseRecord(id, {
+      escalationLevel: getNextEscalationLevel(target.escalationLevel),
+    });
   }
 
   const supabase = getBkSupabaseClient();
   const { data: target, error: findErr } = await supabase
     .from("case_records")
-    .select("id, escalation_level, follow_up_status")
+    .select("id, escalation_level")
     .eq("id", id)
     .maybeSingle();
 
   if (findErr) throw findErr;
   if (!target) {
-    throw new Error("Catatan kasus tidak ditemukan.");
+    throw new EntityNotFoundError("Catatan kasus tidak ditemukan.");
   }
 
-  const updatePayload = followUpStatus
-    ? { follow_up_status: followUpStatus, updated_at: new Date().toISOString() }
-    : {
-        escalation_level: getNextEscalationLevel(
-          target.escalation_level as EscalationLevel
-        ),
-        updated_at: new Date().toISOString(),
-      };
+  return updateCaseRecord(id, {
+    escalationLevel: getNextEscalationLevel(target.escalation_level as EscalationLevel),
+  });
+}
 
-  const { data: updated, error } = await supabase
+export async function deleteCaseRecord(
+  id: string
+): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const before = st.caseRecords.length;
+    st.caseRecords = st.caseRecords.filter((c) => c.id !== id);
+    if (st.caseRecords.length === before) {
+      throw new EntityNotFoundError("Catatan kasus tidak ditemukan.");
+    }
+    // Selaras dengan ON DELETE CASCADE pada warning_letters di Postgres
+    st.warningLetters = st.warningLetters.filter((l) => l.caseRecordId !== id);
+    return { deleted: true, id };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
     .from("case_records")
-    .update(updatePayload)
+    .delete()
     .eq("id", id)
-    .select("id, escalation_level, follow_up_status, updated_at")
-    .single();
+    .select("id")
+    .maybeSingle();
 
   if (error) throw error;
-  return {
-    id: updated.id,
-    escalationLevel: updated.escalation_level as EscalationLevel,
-    followUpStatus: updated.follow_up_status as "aktif" | "dipantau" | "selesai",
-    updatedAt: updated.updated_at as string,
-  };
+  if (!data) {
+    throw new EntityNotFoundError("Catatan kasus tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
 }
 
 export async function createWarningLetter(
@@ -2035,6 +2183,141 @@ export async function createWarningLetter(
     idempotencyKey: created.idempotency_key,
     createdAt: created.created_at,
   };
+}
+
+export interface WarningLetterPatchInput {
+  letterType?: WarningLetterType;
+  issuedDate?: string;
+  parentName?: string | null;
+  parentAddress?: string | null;
+  appointmentDatetime?: string | null;
+  appointmentLocation?: string | null;
+  reasonSummary?: string;
+}
+
+export async function updateWarningLetter(
+  id: string,
+  patch: WarningLetterPatchInput
+): Promise<StoredWarningLetter> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const target = st.warningLetters.find((l) => l.id === id);
+    if (!target) {
+      throw new EntityNotFoundError("Arsip surat resmi tidak ditemukan.");
+    }
+    if (patch.letterType !== undefined) target.letterType = patch.letterType;
+    if (patch.issuedDate !== undefined) target.issuedDate = patch.issuedDate;
+    if (patch.parentName !== undefined) target.parentName = patch.parentName;
+    if (patch.parentAddress !== undefined) target.parentAddress = patch.parentAddress;
+    if (patch.appointmentDatetime !== undefined) {
+      target.appointmentDatetime = patch.appointmentDatetime;
+    }
+    if (patch.appointmentLocation !== undefined) {
+      target.appointmentLocation = patch.appointmentLocation;
+    }
+    if (patch.reasonSummary !== undefined) target.reasonSummary = patch.reasonSummary;
+    return target;
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data: existing, error: findErr } = await supabase
+    .from("warning_letters")
+    .select(
+      "id, case_record_id, netri_student_id, letter_type, letter_number, issued_date, appointment_datetime, letter_payload_json, idempotency_key, created_at"
+    )
+    .eq("id", id)
+    .maybeSingle();
+
+  if (findErr) throw findErr;
+  if (!existing) {
+    throw new EntityNotFoundError("Arsip surat resmi tidak ditemukan.");
+  }
+
+  const currentPayload = (existing.letter_payload_json ?? {}) as {
+    studentName?: string;
+    studentNis?: string | null;
+    className?: string;
+    parentName?: string | null;
+    parentAddress?: string | null;
+    appointmentLocation?: string | null;
+    reasonSummary?: string;
+  };
+
+  // Jaga studentName, studentNis, dan className asli Netri SMS tidak ikut diubah
+  const mergedPayload = {
+    ...currentPayload,
+    ...(patch.parentName !== undefined ? { parentName: patch.parentName } : {}),
+    ...(patch.parentAddress !== undefined ? { parentAddress: patch.parentAddress } : {}),
+    ...(patch.appointmentLocation !== undefined
+      ? { appointmentLocation: patch.appointmentLocation }
+      : {}),
+    ...(patch.reasonSummary !== undefined ? { reasonSummary: patch.reasonSummary } : {}),
+  };
+
+  const { data: updated, error } = await supabase
+    .from("warning_letters")
+    .update({
+      ...(patch.letterType !== undefined ? { letter_type: patch.letterType } : {}),
+      ...(patch.issuedDate !== undefined ? { issued_date: patch.issuedDate } : {}),
+      ...(patch.appointmentDatetime !== undefined
+        ? { appointment_datetime: patch.appointmentDatetime }
+        : {}),
+      letter_payload_json: mergedPayload,
+    })
+    .eq("id", id)
+    .select(
+      "id, case_record_id, netri_student_id, letter_type, letter_number, issued_date, appointment_datetime, letter_payload_json, idempotency_key, created_at"
+    )
+    .single();
+
+  if (error) throw error;
+  const p = (updated.letter_payload_json ?? {}) as typeof currentPayload;
+  return {
+    id: updated.id,
+    caseRecordId: updated.case_record_id,
+    studentId: updated.netri_student_id,
+    studentName: p.studentName ?? updated.netri_student_id,
+    studentNis: p.studentNis ?? null,
+    className: p.className ?? "-",
+    parentName: p.parentName ?? null,
+    parentAddress: p.parentAddress ?? null,
+    letterType: updated.letter_type as WarningLetterType,
+    letterNumber: updated.letter_number,
+    issuedDate: updated.issued_date,
+    appointmentDatetime: updated.appointment_datetime,
+    appointmentLocation: p.appointmentLocation ?? null,
+    reasonSummary: p.reasonSummary ?? "",
+    idempotencyKey: updated.idempotency_key,
+    createdAt: updated.created_at,
+  };
+}
+
+export async function deleteWarningLetter(
+  id: string
+): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const before = st.warningLetters.length;
+    st.warningLetters = st.warningLetters.filter((l) => l.id !== id);
+    if (st.warningLetters.length === before) {
+      throw new EntityNotFoundError("Arsip surat resmi tidak ditemukan.");
+    }
+    return { deleted: true, id };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("warning_letters")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new EntityNotFoundError("Arsip surat resmi tidak ditemukan.");
+  }
+  return { deleted: true, id: data.id };
 }
 
 export async function getProgramSuite(): Promise<{

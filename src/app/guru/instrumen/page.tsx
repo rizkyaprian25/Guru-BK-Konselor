@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Check, Edit3, Trash2 } from "lucide-react";
 import type { SupportAssessmentResult, SupportInstrumentType } from "@/contracts";
 import { exportDocumentToDocx, type PaperOrientation } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
@@ -54,6 +55,11 @@ export default function GuruInstrumenSmpPage() {
   const [responses, setResponses] = useState<SupportResponseRow[]>([]);
   const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
   const [classFilter, setClassFilter] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editRecDraft, setEditRecDraft] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -79,6 +85,54 @@ export default function GuruInstrumenSmpPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  async function handleSaveRecEdit(id: string) {
+    if (editRecDraft.trim().length < 3) {
+      toast.error("Rekomendasi pendampingan minimal 3 karakter.");
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const res = await fetch("/api/v1/assessments/support", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, smpRecommendation: editRecDraft.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal memperbarui rekomendasi.");
+      }
+      setEditingId(null);
+      toast.success("Rekomendasi instrumen siswa berhasil diperbarui.");
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui data.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDeleteSupport(id: string) {
+    setDeletingId(id);
+    try {
+      const res = await fetch(
+        `/api/v1/assessments/support?id=${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      );
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Gagal menghapus respons instrumen.");
+      }
+      setConfirmDeleteId(null);
+      if (editingId === id) setEditingId(null);
+      toast.success("Respons instrumen siswa berhasil dihapus.");
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus data.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   if (loading) return <LoadingSkeleton rows={3} />;
   if (error || !schoolBundle) {
@@ -237,6 +291,96 @@ export default function GuruInstrumenSmpPage() {
                 <p className="mt-3 rounded-xl bg-[var(--surface-canvas)] p-3.5 text-sm leading-relaxed">
                   {row.result.smpRecommendation}
                 </p>
+
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteId(null);
+                      if (editingId === row.id) {
+                        setEditingId(null);
+                      } else {
+                        setEditingId(row.id);
+                        setEditRecDraft(row.result.smpRecommendation);
+                      }
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    {editingId === row.id ? "Tutup Edit" : "Edit Rekomendasi"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setConfirmDeleteId(confirmDeleteId === row.id ? null : row.id);
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus
+                  </button>
+                </div>
+
+                {confirmDeleteId === row.id && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs text-rose-950">
+                    <span>
+                      Hapus hasil instrumen milik <strong>{row.studentName}</strong>?
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={deletingId === row.id}
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === row.id}
+                        onClick={() => void handleDeleteSupport(row.id)}
+                        className="min-h-[36px] rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-700"
+                      >
+                        {deletingId === row.id ? "Menghapus..." : "Ya, Hapus"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {editingId === row.id && (
+                  <div className="mt-3 space-y-2.5 rounded-xl border border-blue-200 bg-slate-50/80 p-3.5">
+                    <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                      <span>
+                        Rekomendasi Pendampingan ({row.studentName} — Nama &amp; Kelas terkunci)
+                      </span>
+                      <textarea
+                        rows={3}
+                        value={editRecDraft}
+                        onChange={(e) => setEditRecDraft(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-normal text-slate-900"
+                      />
+                    </label>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEdit}
+                        onClick={() => void handleSaveRecEdit(row.id)}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[var(--brand-primary)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {savingEdit ? "Menyimpan..." : "Simpan"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </article>
             ))}
           </div>

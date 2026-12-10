@@ -523,3 +523,192 @@ test("CRUD update & delete berjalan akurat untuk ajuan konseling dan jurnal hari
     false
   );
 });
+
+test("CRUD Edit & Hapus berjalan akurat pada Kasus, Surat Resmi, Dokumen 28 Modul, IMU-PD, Instrumen, Penilaian & Sosiometri", async () => {
+  const {
+    createCaseRecord,
+    updateCaseRecord,
+    deleteCaseRecord,
+    createWarningLetter,
+    updateWarningLetter,
+    deleteWarningLetter,
+    listCasesAndLetters,
+    submitImuPdResponse,
+    updateImuPdResponse,
+    deleteImuPdResponse,
+    getImuPdDataset,
+  } = await import("@/core/data/bk-store");
+  const {
+    createServiceDocument,
+    updateServiceDocument,
+    deleteServiceDocument,
+    listServiceDocuments,
+    submitSupportAssessment,
+    updateSupportAssessment,
+    deleteSupportAssessment,
+    listSupportAssessments,
+    submitServiceEvaluation,
+    updateServiceEvaluation,
+    deleteServiceEvaluation,
+    listServiceEvaluations,
+    submitSociometry,
+    deleteSociometryResponse,
+    getSociometryByClass,
+  } = await import("@/core/data/bk-fase3-store");
+
+  const stu = MOCK_NETRI_STUDENTS[0];
+
+  // 1. Kasus & Surat Resmi + cascade
+  const c1 = await createCaseRecord({
+    studentId: stu.id,
+    classId: stu.classId,
+    incidentDate: "2026-12-10",
+    caseCategory: "Kedisiplinan",
+    chronology: "Terlambat berulang 4 kali berturut-turut.",
+    escalationLevel: "pembinaan_lisan",
+    idempotencyKey: "33333333-3333-4333-8333-333333333333",
+  });
+  const c1Edited = await updateCaseRecord(c1.id, {
+    caseCategory: "Kehadiran & Jam Masuk",
+    escalationLevel: "sp1",
+    followUpStatus: "dipantau",
+  });
+  assert.equal(c1Edited.caseCategory, "Kehadiran & Jam Masuk");
+  assert.equal(c1Edited.escalationLevel, "sp1");
+
+  const l1 = await createWarningLetter({
+    caseRecordId: c1.id,
+    studentId: stu.id,
+    letterType: "panggilan_ortu",
+    issuedDate: "2026-12-11",
+    appointmentDatetime: "2026-12-14T02:00:00.000Z",
+    appointmentLocation: "Ruang BK",
+    parentName: "Orang Tua Uji",
+    parentAddress: "Cibungbulang",
+    reasonSummary: "Undangan konsultasi kehadiran.",
+    idempotencyKey: "44444444-4444-4444-8444-444444444444",
+  });
+  const l1Edited = await updateWarningLetter(l1.id, {
+    parentName: "Ibu Orang Tua Uji",
+    reasonSummary: "Konsultasi pendampingan belajar & kehadiran.",
+  });
+  assert.equal(l1Edited.studentName, stu.fullName);
+  assert.equal(l1Edited.parentName, "Ibu Orang Tua Uji");
+
+  await deleteCaseRecord(c1.id);
+  const afterCascade = await listCasesAndLetters();
+  assert.equal(afterCascade.cases.some((x) => x.id === c1.id), false);
+  assert.equal(afterCascade.letters.some((x) => x.id === l1.id), false);
+
+  // Create & Delete surat langsung
+  const c2 = await createCaseRecord({
+    studentId: stu.id,
+    classId: stu.classId,
+    incidentDate: "2026-12-10",
+    caseCategory: "Sosial",
+    chronology: "Klarifikasi kesalahpahaman antar teman.",
+    escalationLevel: "pembinaan_lisan",
+    idempotencyKey: "55555555-5555-4555-8555-555555555555",
+  });
+  const l2 = await createWarningLetter({
+    caseRecordId: c2.id,
+    studentId: stu.id,
+    letterType: "surat_perjanjian",
+    issuedDate: "2026-12-11",
+    reasonSummary: "Kesepakatan damai dan saling menghargai.",
+    idempotencyKey: "66666666-6666-4666-8666-666666666666",
+  });
+  await deleteWarningLetter(l2.id);
+  const afterLetterDel = await listCasesAndLetters();
+  assert.equal(afterLetterDel.letters.some((x) => x.id === l2.id), false);
+  await deleteCaseRecord(c2.id);
+
+  // 2. Dokumen 28 Modul
+  const d1 = await createServiceDocument({
+    moduleSlug: "home-visit",
+    title: "Berita Acara Home Visit",
+    targetSubject: stu.fullName,
+    documentDate: "2026-12-11",
+    fields: { tujuan: "Kunjungan awal" },
+    confidentialNotes: "Catatan awal.",
+    idempotencyKey: "77777777-7777-4777-8777-777777777777",
+  });
+  const d1Edited = await updateServiceDocument(d1.id, {
+    targetSubject: `${stu.fullName} & Orang Tua`,
+    confidentialNotes: "Catatan tindak lanjut diperbarui.",
+  });
+  assert.equal(d1Edited.targetSubject, `${stu.fullName} & Orang Tua`);
+  await deleteServiceDocument(d1.id);
+  const docsAfter = await listServiceDocuments("home-visit");
+  assert.equal(docsAfter.some((x) => x.id === d1.id), false);
+
+  // 3. Respons IMU-PD
+  const imu = await submitImuPdResponse({
+    studentId: stu.id,
+    classId: stu.classId,
+    instrumentId: "imupd-smp-2026",
+    academicYear: "2026/2027",
+    answers: { "1": 3, "2": 2 },
+    freeTextConcern: "Curhat awal siswa.",
+    idempotencyKey: "88888888-8888-4888-8888-888888888888",
+  });
+  const imuEdited = await updateImuPdResponse(imu.id, {
+    freeTextConcern: "Catatan konselor: sudah dijadwalkan bimbingan.",
+  });
+  assert.equal(imuEdited.freeTextConcern, "Catatan konselor: sudah dijadwalkan bimbingan.");
+  await deleteImuPdResponse(imu.id);
+  const imuDs = await getImuPdDataset();
+  assert.equal(imuDs.responses.some((x) => x.id === imu.id), false);
+
+  // 4. Instrumen Pendukung
+  const sup = await submitSupportAssessment({
+    studentId: stu.id,
+    classId: stu.classId,
+    instrumentType: "riasec",
+    academicYear: "2026/2027",
+    answers: { "1": 4, "2": 4 },
+    idempotencyKey: "99999999-9999-4999-8999-999999999999",
+  });
+  const supEdited = await updateSupportAssessment(sup.id, {
+    smpRecommendation: "Direkomendasikan ikut klub robotik dan peminatan teknik.",
+  });
+  assert.equal(supEdited.smpRecommendation, "Direkomendasikan ikut klub robotik dan peminatan teknik.");
+  await deleteSupportAssessment(sup.id);
+  const supsAfter = await listSupportAssessments("riasec");
+  assert.equal(supsAfter.some((x) => x.id === sup.id), false);
+
+  // 5. Penilaian Layanan
+  const ev = await submitServiceEvaluation({
+    role: "siswa",
+    academicYear: "2026/2027",
+    respondentLabel: "Responden Uji",
+    scores: { "1": 4, "2": 3 },
+    commentText: "Layanan baik.",
+    idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  });
+  const evEdited = await updateServiceEvaluation(ev.id, {
+    respondentLabel: "Siswa Kelas 7A",
+    commentText: "Sangat membantu.",
+    averageScore: 3.75,
+  });
+  assert.equal(evEdited.respondentLabel, "Siswa Kelas 7A");
+  assert.equal(evEdited.averageScore, 3.75);
+  await deleteServiceEvaluation(ev.id);
+  const evsAfter = await listServiceEvaluations();
+  assert.equal(evsAfter.items.some((x) => x.id === ev.id), false);
+
+  // 6. Sosiometri Reset
+  const stu2 = MOCK_NETRI_STUDENTS[1];
+  await submitSociometry({
+    studentId: stu2.id,
+    classId: stu2.classId,
+    academicYear: "2026/2027",
+    positivePeerIds: [stu.id],
+    negativePeerIds: [],
+    idempotencyKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  });
+  await deleteSociometryResponse(stu2.id, stu2.classId);
+  const socioAfter = await getSociometryByClass(stu2.classId);
+  const node2 = socioAfter.sociogram.nodes.find((n) => n.studentId === stu2.id);
+  assert.equal(node2?.chosenPeerNames.length ?? 0, 0);
+});
