@@ -602,25 +602,37 @@ function safeDecrypt(ciphertext: string | null | undefined, encKey: string): str
 
 async function getActiveImuPdInstrumentIdSupabase(academicYear: string): Promise<string> {
   const supabase = getBkSupabaseClient();
-  const { data: existing, error } = await supabase
+  const { data: candidates, error } = await supabase
     .from("assessment_instruments")
     .select("id")
-    .eq("code", "IMUPD_SMP")
+    .in("code", ["IMU_PD", "IMUPD_SMP"])
     .eq("is_active", true)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order("created_at", { ascending: true });
 
   if (error) throw error;
-  if (existing?.id) return existing.id;
+
+  if (candidates && candidates.length > 0) {
+    const candidateIds = candidates.map((c) => c.id);
+    const { data: itemRefs, error: itemRefErr } = await supabase
+      .from("assessment_items")
+      .select("instrument_id")
+      .in("instrument_id", candidateIds)
+      .eq("is_active", true);
+
+    if (itemRefErr) throw itemRefErr;
+
+    const withItems = new Set((itemRefs ?? []).map((r) => r.instrument_id));
+    const populated = candidateIds.find((id) => withItems.has(id));
+    return populated ?? candidateIds[0];
+  }
 
   const school = await getActiveNetriSchool();
   const { data: created, error: insertErr } = await supabase
     .from("assessment_instruments")
     .insert({
       netri_school_id: school.id,
-      code: "IMUPD_SMP",
-      title: "Inventori Masalah & Kebutuhan Peserta Didik SMP",
+      code: "IMU_PD",
+      title: "Instrumen Masalah Umum Peserta Didik (IMU-PD) SMP",
       target_grade: "ALL",
       academic_year: academicYear || school.activeAcademicYear,
       is_active: true,
