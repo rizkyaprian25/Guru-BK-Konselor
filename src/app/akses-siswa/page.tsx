@@ -89,6 +89,9 @@ export default function AksesSiswaPage() {
 
   const [activeTab, setActiveTab] = useState<PortalTab>("imupd");
   const [items, setItems] = useState<ImuPdItem[]>([]);
+  const [activeInstrumentId, setActiveInstrumentId] = useState<string>(
+    "33333333-3333-4333-8333-333333333707"
+  );
   const [answers, setAnswers] = useState<Record<string, LikertScore>>({});
   const [freeTextConcern, setFreeTextConcern] = useState("");
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
@@ -167,7 +170,12 @@ export default function AksesSiswaPage() {
       ),
     ])
       .then(([imuJson, suppJson, stuJson]) => {
-        if (imuJson.success) setItems(imuJson.data.items);
+        if (imuJson.success) {
+          setItems(imuJson.data.items);
+          if (imuJson.data.instrumentId) {
+            setActiveInstrumentId(imuJson.data.instrumentId);
+          }
+        }
         if (suppJson.success) setSupportBank(suppJson.data.items);
         if (stuJson.success) {
           const peers = (stuJson.data.items as NetriStudent[]).filter(
@@ -229,7 +237,7 @@ export default function AksesSiswaPage() {
     const payload = {
       studentId: session.studentId,
       classId: session.classId,
-      instrumentId: "33333333-3333-4333-8333-333333333307",
+      instrumentId: activeInstrumentId,
       academicYear: "2026/2027",
       answers,
       freeTextConcern: freeTextConcern.trim() || undefined,
@@ -603,13 +611,19 @@ export default function AksesSiswaPage() {
           {activeTab === "imupd" && (
             <form onSubmit={handleSubmitImuPd} className="space-y-4">
               {items.length > 0 && (
-                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-                  <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600">
-                    <span>Progres Pengisian Angket</span>
-                    <span className="tabular-nums text-[var(--brand-primary)]">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wide text-[var(--brand-primary)]">
+                      Angket 10 Tugas Perkembangan • Kelas {session.gradeLevel}
+                    </span>
+                    <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--brand-primary)]">
                       {Object.keys(answers).length} / {items.length} Pernyataan
                     </span>
                   </div>
+                  <p className="mb-2.5 text-xs text-slate-600">
+                    Pilih <strong>Ya</strong> jika kamu mengalami atau membutuhkan materi ini, atau{" "}
+                    <strong>Tidak</strong> jika tidak. Jawabanmu dirahasiakan dan dipakai Guru BK menyusun layanan 1 tahun.
+                  </p>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
                     <div
                       className="h-full rounded-full bg-[var(--brand-primary)] transition-all"
@@ -624,46 +638,68 @@ export default function AksesSiswaPage() {
                 </div>
               )}
 
-              {items.map((it) => (
-                <fieldset
-                  key={it.id}
-                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4"
-                >
-                  <legend className="px-1 text-xs font-bold uppercase text-[var(--brand-primary)]">
-                    No. {it.itemNumber} • Bidang {it.domain}
-                  </legend>
-                  <p className="mt-1 text-sm font-medium">{it.statementText}</p>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    {LIKERT_OPTIONS.map((opt) => {
-                      const checked = answers[String(it.itemNumber)] === opt.value;
-                      return (
-                        <label
-                          key={opt.value}
-                          className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium ${
-                            checked
-                              ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] font-semibold text-[var(--brand-primary)]"
-                              : "border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name={`q-${it.itemNumber}`}
-                            required
-                            checked={checked}
-                            onChange={() =>
-                              setAnswers((prev) => ({
-                                ...prev,
-                                [String(it.itemNumber)]: opt.value,
-                              }))
-                            }
-                          />
-                          <span>{opt.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-              ))}
+              {items.map((it) => {
+                const yesSelected = answers[String(it.itemNumber)] === 4 || answers[String(it.itemNumber)] === 3;
+                const noSelected = answers[String(it.itemNumber)] === 1 || answers[String(it.itemNumber)] === 2;
+                return (
+                  <fieldset
+                    key={it.id}
+                    className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4"
+                  >
+                    <legend className="px-1 text-xs font-bold uppercase text-[var(--brand-primary)]">
+                      No. {it.itemNumber} • Bidang {it.domain}
+                      {it.aspekPerkembangan ? ` • ${it.aspekPerkembangan}` : ""}
+                    </legend>
+                    <p className="mt-1 text-sm font-medium text-slate-900">{it.statementText}</p>
+                    <div className="mt-3 grid grid-cols-2 gap-2.5">
+                      <label
+                        className={`flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${
+                          yesSelected
+                            ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-slate-700 hover:border-blue-300"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={`q-${it.itemNumber}`}
+                          required
+                          className="sr-only"
+                          checked={yesSelected}
+                          onChange={() =>
+                            setAnswers((prev) => ({
+                              ...prev,
+                              [String(it.itemNumber)]: 4,
+                            }))
+                          }
+                        />
+                        <span>Ya, Membutuhkan</span>
+                      </label>
+                      <label
+                        className={`flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${
+                          noSelected
+                            ? "border-slate-700 bg-slate-700 text-white"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-slate-700 hover:border-slate-400"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={`q-${it.itemNumber}`}
+                          required
+                          className="sr-only"
+                          checked={noSelected}
+                          onChange={() =>
+                            setAnswers((prev) => ({
+                              ...prev,
+                              [String(it.itemNumber)]: 1,
+                            }))
+                          }
+                        />
+                        <span>Tidak</span>
+                      </label>
+                    </div>
+                  </fieldset>
+                );
+              })}
 
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
                 <label className="flex flex-col gap-1.5 text-sm">

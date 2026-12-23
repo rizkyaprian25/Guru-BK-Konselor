@@ -10,6 +10,7 @@ const ProgramSuitePutSchema = z.object({
     .object({
       visionMissionHtml: z.string(),
       needDescriptionHtml: z.string(),
+      customSections: z.record(z.string(), z.string()).optional(),
     })
     .optional(),
   protaEntries: z.array(ProtaProsemEntrySchema).optional(),

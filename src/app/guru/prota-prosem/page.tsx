@@ -1,19 +1,25 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, Plus, Save, Trash2 } from "lucide-react";
-import type { PaperSize, ProtaProsemEntry } from "@/contracts";
+import { CalendarDays, Plus, Save, Sparkles, Trash2 } from "lucide-react";
+import type { ImuPdItem, NetriClass, PaperSize, ProtaProsemEntry } from "@/contracts";
 import { cachedFetchJson } from "@/core/offline/client-cache";
 import {
   buildDocumentMeta,
   formatIndonesianDate,
   type SchoolSettingsBundle,
 } from "@/core/documents/kop-helper";
-import { PaperPreview } from "@/components/documents/paper-preview";
 import {
   exportDocumentToDocx,
   type PaperOrientation,
 } from "@/core/documents/docx-exporter";
+import {
+  buildProgramAnalytics,
+  generateAutoProtaEntries,
+  type AnalyticsResponseInput,
+} from "@/core/domain/program-generator";
+import { SKKPD_ITEMS_BY_GRADE, type TargetGrade } from "@/core/domain/skkpd-curriculum";
+import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast-provider";
 import {
@@ -32,41 +38,66 @@ export default function ProtaProsemPage() {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [viewTab, setViewTab] = useState<"matriks" | "action_plan" | "silabus">("matriks");
+  const [syllabusGrade, setSyllabusGrade] = useState<TargetGrade>("VII");
+
   const [entries, setEntries] = useState<ProtaProsemEntry[]>([]);
   const [activeSemester, setActiveSemester] = useState<"GANJIL" | "GENAP">("GANJIL");
   const [defaultAcademicYear, setDefaultAcademicYear] = useState("2026/2027");
   const [schoolMeta, setSchoolMeta] = useState<ReturnType<typeof buildDocumentMeta> | null>(
     null
   );
+  const [classes, setClasses] = useState<NetriClass[]>([]);
+  const [itemsByGrade, setItemsByGrade] = useState<Record<TargetGrade, ImuPdItem[]>>({
+    VII: [],
+    VIII: [],
+    IX: [],
+  });
+  const [responses, setResponses] = useState<AnalyticsResponseInput[]>([]);
   const [saving, setSaving] = useState(false);
 
   async function loadData() {
     setLoading(true);
     setError(null);
     try {
-      const [progRes, schoolJson] = await Promise.all([
+      const [progRes, imuRes, schoolJson, ovJson] = await Promise.all([
         fetch("/api/v1/program"),
-        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
-          "/api/v1/school"
+        fetch("/api/v1/assessments/imupd"),
+        cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>("/api/v1/school"),
+        cachedFetchJson<{ success: boolean; data?: { classes?: NetriClass[] } }>(
+          "/api/v1/netri/overview"
         ),
       ]);
-      const progJson = await progRes.json();
+      const [progJson, imuJson] = await Promise.all([progRes.json(), imuRes.json()]);
 
       if (!progJson.success) {
         throw new Error(progJson.error?.message || "Gagal memuat PROTA/PROSEM.");
       }
 
-      const loadedEntries: ProtaProsemEntry[] = progJson.data.protaEntries ?? [];
-      setEntries(loadedEntries);
+      setEntries(progJson.data.protaEntries ?? []);
       if (progJson.data.programBk?.academicYear) {
         setDefaultAcademicYear(progJson.data.programBk.academicYear);
       }
 
+      if (imuJson.success && imuJson.data) {
+        setItemsByGrade(
+          imuJson.data.itemsByGrade ?? {
+            VII: imuJson.data.items ?? [],
+            VIII: imuJson.data.items ?? [],
+            IX: imuJson.data.items ?? [],
+          }
+        );
+        setResponses(imuJson.data.responses ?? []);
+      }
+
+      if (ovJson.success && ovJson.data?.classes) {
+        setClasses(ovJson.data.classes);
+      }
+
       if (schoolJson.success && schoolJson.data) {
-        const bundle = schoolJson.data;
-        setSchoolMeta(buildDocumentMeta(bundle));
-        if (bundle.netriSchool?.activeAcademicYear) {
-          setDefaultAcademicYear(bundle.netriSchool.activeAcademicYear);
+        setSchoolMeta(buildDocumentMeta(schoolJson.data));
+        if (schoolJson.data.netriSchool?.activeAcademicYear) {
+          setDefaultAcademicYear(schoolJson.data.netriSchool.activeAcademicYear);
         }
       }
     } catch (e) {
@@ -77,8 +108,13 @@ export default function ProtaProsemPage() {
   }
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, []);
+
+  const analytics = useMemo(
+    () => buildProgramAnalytics(itemsByGrade, responses, classes),
+    [itemsByGrade, responses, classes]
+  );
 
   const currentMonths = SEMESTER_MONTHS[activeSemester];
 
@@ -89,6 +125,12 @@ export default function ProtaProsemPage() {
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [entries, activeSemester]
   );
+
+  const syllabusRows = useMemo(() => {
+    const dbItems = itemsByGrade[syllabusGrade];
+    if (dbItems && dbItems.length >= 20) return dbItems;
+    return SKKPD_ITEMS_BY_GRADE[syllabusGrade];
+  }, [itemsByGrade, syllabusGrade]);
 
   function updateEntry(id: string, patch: Partial<ProtaProsemEntry>) {
     setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
@@ -109,22 +151,39 @@ export default function ProtaProsemPage() {
     );
   }
 
+  function handleAutoGenerate() {
+    const generated = generateAutoProtaEntries(
+      defaultAcademicYear,
+      analytics.classTopicRankings,
+      itemsByGrade
+    );
+    if (generated.length === 0) {
+      toast.error("Bank soal belum tersedia untuk menyusun jadwal otomatis.");
+      return;
+    }
+    setEntries(generated);
+    toast.success(
+      `Berhasil menyusun ${generated.length} jadwal Prota/Prosem (Ganjil & Genap) dari prioritas jawaban siswa. Klik Simpan Matriks untuk menyimpan.`
+    );
+  }
+
   function handleAddRow() {
-    const nextOrder =
-      entries.reduce((max, item) => Math.max(max, item.sortOrder), 0) + 1;
+    const nextOrder = entries.reduce((max, item) => Math.max(max, item.sortOrder), 0) + 1;
     const firstMonth = currentMonths[0];
-    const newRow: ProtaProsemEntry = {
-      id: crypto.randomUUID(),
-      academicYear: defaultAcademicYear,
-      semester: activeSemester,
-      gradeLevel: "VII",
-      sortOrder: nextOrder,
-      developmentalAspect: "Kematangan Emosi & Sosial",
-      serviceTopic: "Materi Layanan Bimbingan Baru",
-      serviceType: "Bimbingan Klasikal",
-      monthSchedule: { [firstMonth]: "v" },
-    };
-    setEntries((prev) => [...prev, newRow]);
+    setEntries((prev) => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        academicYear: defaultAcademicYear,
+        semester: activeSemester,
+        gradeLevel: "VII",
+        sortOrder: nextOrder,
+        developmentalAspect: "Kematangan Emosi",
+        serviceTopic: "Materi Layanan Bimbingan Baru",
+        serviceType: "Bimbingan Klasikal",
+        monthSchedule: { [firstMonth]: "v" },
+      },
+    ]);
     toast.info(`Baris baru ditambahkan untuk Semester ${activeSemester}.`);
   }
 
@@ -153,7 +212,7 @@ export default function ProtaProsemPage() {
     }
   }
 
-  async function handleExportDocx(
+  async function handleExportMatriksDocx(
     paperSize?: PaperSize,
     cityAndDate?: string,
     orientation?: PaperOrientation
@@ -172,41 +231,139 @@ export default function ProtaProsemPage() {
         agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
         schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
       },
-      documentTitle: `PROGRAM TAHUNAN & SEMESTER (PROTA / PROSEM) BK`,
-      documentSubtitle: `Semester ${activeSemester} (${currentMonths[0]}–${currentMonths[currentMonths.length - 1]}) • Tahun Pelajaran ${defaultAcademicYear}`,
+      documentTitle: `PROGRAM TAHUNAN & SEMESTER (SEMESTER ${activeSemester})`,
+      documentSubtitle: `Tahun Ajaran ${defaultAcademicYear}`,
       blocks: [
         {
-          type: "paragraph",
-          body: `Distribusi layanan bimbingan dan konseling SMP Negeri 3 Cibungbulang pada Semester ${activeSemester} dirancang berdasarkan pemetaan kebutuhan peserta didik kelas VII, VIII, dan IX serta Standar Kompetensi Kemandirian Peserta Didik (SKKPD).`,
-        },
-        {
           type: "table",
-          headers: ["No", "Kelas", "Aspek SKKPD", "Topik Layanan", "Jenis", ...currentMonths],
-          rows: visibleEntries.map((row, idx) => [
+          headers: ["No", "Kelas", "Aspek Perkembangan", "Materi Layanan", "Strategi", ...currentMonths],
+          rows: visibleEntries.map((r, idx) => [
             String(idx + 1),
-            row.gradeLevel,
-            row.developmentalAspect,
-            row.serviceTopic,
-            row.serviceType,
-            ...currentMonths.map((m) => (row.monthSchedule[m] ? "✓" : "-")),
+            r.gradeLevel,
+            r.developmentalAspect,
+            r.serviceTopic,
+            r.serviceType,
+            ...currentMonths.map((m) => (r.monthSchedule[m] ? "✓" : "")),
           ]),
-          keepTogether: false,
         },
       ],
       signature: {
-        principalTitle: schoolMeta.signature.principalTitle,
-        principalName: schoolMeta.signature.principalName,
-        principalNip: schoolMeta.signature.principalNip,
+        ...schoolMeta.signature,
         cityAndDate:
           cityAndDate ||
           `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
-        counselorTitle: schoolMeta.signature.counselorTitle,
-        counselorName: schoolMeta.signature.counselorName,
-        counselorIdLabel: schoolMeta.signature.counselorIdLabel,
-        counselorNip: schoolMeta.signature.counselorNip,
       },
     });
     toast.success(`Berkas Prota/Prosem Semester ${activeSemester} berhasil diunduh.`);
+  }
+
+  async function handleExportActionPlanDocx(
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation?: PaperOrientation
+  ) {
+    if (!schoolMeta) return;
+    await exportDocumentToDocx({
+      filename: `Rencana_Operasional_Action_Plan_BK_${defaultAcademicYear.replace("/", "-")}`,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation: orientation ?? "landscape",
+      kop: {
+        agencyLine1: schoolMeta.kop.agencyLine1,
+        agencyLine2: schoolMeta.kop.agencyLine2,
+        schoolName: schoolMeta.kop.schoolName,
+        schoolAddress: schoolMeta.kop.addressLine,
+        schoolContact: schoolMeta.kop.contactLine,
+        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
+      },
+      documentTitle: "RENCANA OPERASIONAL (ACTION PLAN) BIMBINGAN DAN KONSELING",
+      documentSubtitle: `Format Tabel 10 POP BK SMP • Tahun Ajaran ${defaultAcademicYear}`,
+      blocks: [
+        {
+          type: "table",
+          headers: [
+            "Bidang",
+            "Tujuan / Tataran",
+            "Komponen",
+            "Strategi",
+            "Kls",
+            "Materi",
+            "Metode",
+            "Media",
+            "Evaluasi",
+          ],
+          rows: analytics.actionPlanRows.map((r) => [
+            r.bidang.toUpperCase(),
+            r.tujuanLayanan,
+            r.komponen,
+            r.strategi,
+            r.kelas,
+            r.materi,
+            r.metode,
+            r.media,
+            r.evaluasi,
+          ]),
+        },
+      ],
+      signature: {
+        ...schoolMeta.signature,
+        cityAndDate:
+          cityAndDate ||
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
+      },
+    });
+    toast.success("Berkas Rencana Operasional (Action Plan) .docx berhasil diunduh.");
+  }
+
+  async function handleExportSyllabusDocx(
+    paperSize?: PaperSize,
+    cityAndDate?: string,
+    orientation?: PaperOrientation
+  ) {
+    if (!schoolMeta) return;
+    await exportDocumentToDocx({
+      filename: `Silabus_Layanan_BK_Kelas_${syllabusGrade}_${defaultAcademicYear.replace("/", "-")}`,
+      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+      orientation: orientation ?? "landscape",
+      kop: {
+        agencyLine1: schoolMeta.kop.agencyLine1,
+        agencyLine2: schoolMeta.kop.agencyLine2,
+        schoolName: schoolMeta.kop.schoolName,
+        schoolAddress: schoolMeta.kop.addressLine,
+        schoolContact: schoolMeta.kop.contactLine,
+        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
+      },
+      documentTitle: `SILABUS LAYANAN PROGRAM BIMBINGAN DAN KONSELING — KELAS ${syllabusGrade}`,
+      documentSubtitle: `Komponen Program: Layanan Dasar • Tahun Ajaran ${defaultAcademicYear}`,
+      blocks: [
+        {
+          type: "table",
+          headers: [
+            "Aspek Perkembangan",
+            "Alur Capaian Layanan BK",
+            "Tataran Internalisasi Tujuan",
+            "Bidang",
+            "Materi Layanan",
+          ],
+          rows: syllabusRows.map((r) => [
+            r.aspekPerkembangan || "-",
+            r.alurCapaian || "-",
+            r.tataranInternalisasi || "-",
+            r.domain.toUpperCase(),
+            r.materiLayanan,
+          ]),
+          columnWidthsPct: [18, 25, 25, 10, 22],
+        },
+      ],
+      signature: {
+        ...schoolMeta.signature,
+        cityAndDate:
+          cityAndDate ||
+          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
+      },
+    });
+    toast.success(`Silabus Layanan Kelas ${syllabusGrade} (.docx) berhasil diunduh.`);
   }
 
   return (
@@ -214,171 +371,174 @@ export default function ProtaProsemPage() {
       <OfflineStatusBanner />
 
       <PageHeader
-        title="Program Tahunan & Semester (Prota / Prosem)"
-        description="Atur penjadwalan layanan klasikal, kelompok, dan responsif per jenjang kelas serta distribusi bulan tiap semester secara terpadu."
+        title="Prota, Prosem & Layanan Operasional (POP BK)"
+        description="Kelola matriks tahunan/semesteran otomatis dari hasil angket, Rencana Operasional (Action Plan Tabel 10 POP BK), serta Silabus resmi per tingkat (VII/VIII/IX)."
         badge={`TA ${defaultAcademicYear}`}
         guide={{
-          title: "Cara Mengelola Matriks Prota & Prosem",
+          title: "Cara Menggunakan Layanan Operasional",
           steps: [
-            "Pilih tab Semester Ganjil atau Genap lalu centang bulan pelaksanaan pada setiap topik layanan.",
-            "Klik Tambah Materi untuk menyisipkan topik baru, atau ikon tempat sampah untuk menghapus baris yang tidak diperlukan.",
-            "Klik Simpan Matriks sebelum mengunduh dokumen resmi melalui Pratinjau di bagian bawah.",
+            "Di tab Matriks Prota & Prosem, klik 'Susun Otomatis dari Hasil Angket' untuk mengisi jadwal prioritas Ganjil & Genap secara instan.",
+            "Buka tab Rencana Operasional (Action Plan) untuk melihat dan mencetak Tabel 10 POP BK SMP berdasarkan hasil jawaban siswa.",
+            "Buka tab Silabus per Tingkat untuk mencetak silabus 30 materi resmi Kelas VII, VIII, atau IX.",
           ],
         }}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleAddRow}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-white px-4 py-2 text-sm font-bold text-slate-800 shadow-xs transition-colors hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
-            >
-              <Plus className="h-4 w-4" />
-              Tambah Materi
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
-            >
-              <Save className="h-4 w-4" />
-              {saving ? "Menyimpan..." : "Simpan Matriks"}
-            </button>
-          </div>
-        }
       />
 
-      {loading && <LoadingSkeleton rows={4} />}
-      {!loading && error && <ErrorState message={error} onRetry={loadData} />}
+      {/* 3 Tab Utama */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { key: "matriks", label: "1. Matriks Prota & Prosem" },
+          { key: "action_plan", label: `2. Rencana Operasional / Action Plan (${analytics.actionPlanRows.length})` },
+          { key: "silabus", label: "3. Silabus per Tingkat (VII / VIII / IX)" },
+        ].map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setViewTab(t.key as "matriks" | "action_plan" | "silabus")}
+            className={`min-h-[42px] rounded-xl border px-4 text-sm font-semibold ${
+              viewTab === t.key
+                ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                : "border-[var(--border-subtle)] bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-      {!loading && !error && (
+      {loading && <LoadingSkeleton rows={4} />}
+      {!loading && error && <ErrorState message={error} onRetry={() => void loadData()} />}
+
+      {!loading && !error && viewTab === "matriks" && (
         <div className="space-y-6">
-          {/* Switcher Semester */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-white p-3.5 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <CalendarDays className="h-4 w-4 text-[var(--brand-primary)]" />
-              <span className="text-sm font-bold text-slate-700">Pilih Semester:</span>
-              <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-slate-50 p-1">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+              {(["GANJIL", "GENAP"] as const).map((sem) => (
                 <button
+                  key={sem}
                   type="button"
-                  onClick={() => setActiveSemester("GANJIL")}
-                  className={`min-h-[40px] rounded-lg px-3.5 py-1.5 text-sm font-bold transition-colors ${
-                    activeSemester === "GANJIL"
-                      ? "bg-[var(--brand-primary)] text-white"
+                  onClick={() => setActiveSemester(sem)}
+                  className={`min-h-[38px] rounded-lg px-4 text-sm font-semibold ${
+                    activeSemester === sem
+                      ? "bg-white text-[var(--brand-primary)] shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  Ganjil (Jul–Des)
+                  {sem === "GANJIL" ? "Ganjil (Jul–Des)" : "Genap (Jan–Jun)"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveSemester("GENAP")}
-                  className={`min-h-[40px] rounded-lg px-3.5 py-1.5 text-sm font-bold transition-colors ${
-                    activeSemester === "GENAP"
-                      ? "bg-[var(--brand-primary)] text-white"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Genap (Jan–Jun)
-                </button>
-              </div>
+              ))}
             </div>
-            <p className="text-sm text-slate-500">
-              {visibleEntries.length} materi layanan pada Semester {activeSemester}
-            </p>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleAutoGenerate}
+                className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-bold text-[var(--brand-primary)] hover:bg-blue-100"
+              >
+                <Sparkles className="h-4 w-4" />
+                Susun Otomatis dari Hasil Angket
+              </button>
+              <button
+                type="button"
+                onClick={handleAddRow}
+                className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Plus className="h-4 w-4" /> Tambah Materi
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSave()}
+                disabled={saving}
+                className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-bold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-60"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? "Menyimpan..." : "Simpan Matriks"}
+              </button>
+            </div>
           </div>
 
-          {/* Tabel Input Interaktif */}
-          {visibleEntries.length === 0 ? (
-            <EmptyState
-              title={`Belum ada materi di Semester ${activeSemester}`}
-              description="Klik tombol Tambah Materi untuk menyusun jadwal program semester ini."
-              actionLabel="Tambah Materi"
-              onAction={handleAddRow}
-            />
-          ) : (
-            <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-xs">
-              <table className="w-full min-w-[980px] border-collapse text-left text-sm">
-                <thead className="border-b border-[var(--border-subtle)] bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-600">
-                  <tr>
-                    <th className="min-w-[130px] px-3.5 py-3">Jenjang</th>
-                    <th className="min-w-[190px] px-3.5 py-3">Aspek SKKPD</th>
-                    <th className="min-w-[200px] px-3.5 py-3">Materi / Topik Layanan</th>
-                    <th className="min-w-[160px] px-3.5 py-3">Jenis Layanan</th>
+          <section className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
+            {visibleEntries.length === 0 ? (
+              <EmptyState
+                title={`Belum ada materi Semester ${activeSemester}`}
+                description="Klik 'Susun Otomatis dari Hasil Angket' atau 'Tambah Materi' untuk mulai menyusun jadwal."
+              />
+            ) : (
+              <table className="w-full min-w-[920px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                    <th className="w-20 py-2 pr-2">Kelas</th>
+                    <th className="w-48 py-2 pr-2">Aspek Perkembangan</th>
+                    <th className="py-2 pr-2">Materi Layanan</th>
+                    <th className="w-40 py-2 pr-2">Strategi</th>
                     {currentMonths.map((m) => (
-                      <th key={m} className="px-2 py-3 text-center">
+                      <th key={m} className="w-11 py-2 text-center">
                         {m}
                       </th>
                     ))}
-                    <th className="px-3 py-3 text-center">Aksi</th>
+                    <th className="w-10 py-2" />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
+                <tbody className="divide-y divide-slate-100">
                   {visibleEntries.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/70">
-                      <td className="px-3.5 py-2.5">
+                    <tr key={row.id}>
+                      <td className="py-2 pr-2">
                         <select
-                          aria-label="Pilih jenjang kelas"
                           value={row.gradeLevel}
                           onChange={(e) =>
                             updateEntry(row.id, {
                               gradeLevel: e.target.value as "VII" | "VIII" | "IX",
                             })
                           }
-                          className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-bold text-slate-900"
+                          className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold"
                         >
-                          <option value="VII">Kelas VII</option>
-                          <option value="VIII">Kelas VIII</option>
-                          <option value="IX">Kelas IX</option>
+                          <option value="VII">VII</option>
+                          <option value="VIII">VIII</option>
+                          <option value="IX">IX</option>
                         </select>
                       </td>
-                      <td className="px-3.5 py-2.5">
+                      <td className="py-2 pr-2">
                         <input
-                          aria-label="Aspek SKKPD"
+                          type="text"
                           value={row.developmentalAspect}
                           onChange={(e) =>
                             updateEntry(row.id, { developmentalAspect: e.target.value })
                           }
-                          className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900"
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
                         />
                       </td>
-                      <td className="px-3.5 py-2.5">
+                      <td className="py-2 pr-2">
                         <input
-                          aria-label="Topik layanan"
+                          type="text"
                           value={row.serviceTopic}
-                          onChange={(e) =>
-                            updateEntry(row.id, { serviceTopic: e.target.value })
-                          }
-                          className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-900"
+                          onChange={(e) => updateEntry(row.id, { serviceTopic: e.target.value })}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-medium"
                         />
                       </td>
-                      <td className="px-3.5 py-2.5">
+                      <td className="py-2 pr-2">
                         <input
-                          aria-label="Jenis layanan"
+                          type="text"
                           value={row.serviceType}
-                          onChange={(e) =>
-                            updateEntry(row.id, { serviceType: e.target.value })
-                          }
-                          className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700"
+                          onChange={(e) => updateEntry(row.id, { serviceType: e.target.value })}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
                         />
                       </td>
                       {currentMonths.map((m) => (
-                        <td key={m} className="px-2 py-2.5 text-center">
+                        <td key={m} className="py-2 text-center">
                           <input
                             type="checkbox"
-                            aria-label={`${row.serviceTopic} bulan ${m}`}
                             checked={Boolean(row.monthSchedule[m])}
                             onChange={() => toggleMonth(row.id, m)}
-                            className="h-5 w-5 cursor-pointer rounded accent-[var(--brand-primary)]"
+                            className="h-4 w-4 accent-[var(--brand-primary)]"
                           />
                         </td>
                       ))}
-                      <td className="px-3 py-2.5 text-center">
+                      <td className="py-2 text-right">
                         <button
                           type="button"
-                          aria-label={`Hapus baris ${row.serviceTopic}`}
                           onClick={() => handleDeleteRow(row.id)}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                          aria-label={`Hapus baris ${row.serviceTopic}`}
+                          className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -387,55 +547,45 @@ export default function ProtaProsemPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
-          )}
+            )}
+          </section>
 
-          {/* Pratinjau Cetak & Ekspor .docx */}
           {schoolMeta && (
             <PaperPreview
-              title={`MATRIKS PROTA & PROSEM BK — SEMESTER ${activeSemester}`}
-              subtitle={`SMP Negeri 3 Cibungbulang • Tahun Pelajaran ${defaultAcademicYear}`}
+              title={`MATRIKS PROTA & PROSEM — SEMESTER ${activeSemester}`}
+              subtitle={`Tahun Ajaran ${defaultAcademicYear}`}
               kop={schoolMeta.kop}
               signature={schoolMeta.signature}
               initialPaperSize={schoolMeta.printSettings.paperSize}
               initialOrientation="landscape"
-              onExportDocx={handleExportDocx}
+              onExportDocx={handleExportMatriksDocx}
             >
-              <table className="w-full border-collapse border border-black text-left text-[11px]">
+              <table className="compact-table w-full border-collapse border border-black text-left text-[10.5px]">
                 <thead>
-                  <tr className="bg-slate-100">
-                    <th className="border border-black px-2 py-1 text-center">No</th>
-                    <th className="border border-black px-2 py-1 text-center">Kelas</th>
-                    <th className="border border-black px-2 py-1">Aspek SKKPD</th>
-                    <th className="border border-black px-2 py-1">Topik Layanan</th>
-                    <th className="border border-black px-2 py-1">Jenis</th>
+                  <tr>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">No</th>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">Kls</th>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">Materi Layanan</th>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">Strategi</th>
                     {currentMonths.map((m) => (
-                      <th key={m} className="border border-black px-1.5 py-1 text-center">
+                      <th key={m} className="border border-black bg-slate-100 px-1.5 py-1 text-center">
                         {m}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleEntries.map((row, idx) => (
-                    <tr key={row.id}>
-                      <td className="border border-black px-2 py-1 text-center">
-                        {idx + 1}
-                      </td>
-                      <td className="border border-black px-2 py-1 text-center font-bold">
-                        {row.gradeLevel}
-                      </td>
-                      <td className="border border-black px-2 py-1">
-                        {row.developmentalAspect}
-                      </td>
-                      <td className="border border-black px-2 py-1">{row.serviceTopic}</td>
-                      <td className="border border-black px-2 py-1">{row.serviceType}</td>
+                  {visibleEntries.map((r, idx) => (
+                    <tr key={r.id}>
+                      <td className="border border-black px-1.5 py-1 text-center">{idx + 1}</td>
+                      <td className="border border-black px-1.5 py-1 text-center">{r.gradeLevel}</td>
+                      <td className="border border-black px-1.5 py-1">{r.developmentalAspect}</td>
+                      <td className="border border-black px-1.5 py-1">{r.serviceTopic}</td>
+                      <td className="border border-black px-1.5 py-1">{r.serviceType}</td>
                       {currentMonths.map((m) => (
-                        <td
-                          key={m}
-                          className="border border-black px-1.5 py-1 text-center font-bold"
-                        >
-                          {row.monthSchedule[m] ? "✓" : ""}
+                        <td key={m} className="border border-black px-1.5 py-1 text-center font-bold">
+                          {r.monthSchedule[m] ? "✓" : ""}
                         </td>
                       ))}
                     </tr>
@@ -444,6 +594,107 @@ export default function ProtaProsemPage() {
               </table>
             </PaperPreview>
           )}
+        </div>
+      )}
+
+      {!loading && !error && viewTab === "action_plan" && schoolMeta && (
+        <PaperPreview
+          title="RENCANA OPERASIONAL (ACTION PLAN) BIMBINGAN DAN KONSELING"
+          subtitle={`Format Tabel 10 POP BK SMP • Disusun Otomatis dari Hasil Angket (${analytics.totalRespondents} responden)`}
+          kop={schoolMeta.kop}
+          signature={schoolMeta.signature}
+          initialPaperSize={schoolMeta.printSettings.paperSize}
+          initialOrientation="landscape"
+          onExportDocx={handleExportActionPlanDocx}
+        >
+          <table className="compact-table w-full border-collapse border border-black text-left text-[10px]">
+            <thead>
+              <tr>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Bidang</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Tujuan Layanan</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Komponen</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Strategi</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Kls</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Materi</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Metode</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Media</th>
+                <th className="border border-black bg-slate-100 px-1.5 py-1">Evaluasi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {analytics.actionPlanRows.map((r, i) => (
+                <tr key={`${r.kelas}-${r.materi}-${i}`}>
+                  <td className="border border-black px-1.5 py-1 font-semibold uppercase">{r.bidang}</td>
+                  <td className="border border-black px-1.5 py-1">{r.tujuanLayanan}</td>
+                  <td className="border border-black px-1.5 py-1">{r.komponen}</td>
+                  <td className="border border-black px-1.5 py-1">{r.strategi}</td>
+                  <td className="border border-black px-1.5 py-1 text-center">{r.kelas}</td>
+                  <td className="border border-black px-1.5 py-1 font-medium">
+                    {r.materi} {r.priorityPct > 0 ? `(${r.priorityPct}%)` : ""}
+                  </td>
+                  <td className="border border-black px-1.5 py-1">{r.metode}</td>
+                  <td className="border border-black px-1.5 py-1">{r.media}</td>
+                  <td className="border border-black px-1.5 py-1">{r.evaluasi}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </PaperPreview>
+      )}
+
+      {!loading && !error && viewTab === "silabus" && schoolMeta && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-[var(--brand-primary)]" />
+            <span className="text-sm font-semibold text-slate-700">Pilih Silabus Tingkat:</span>
+            {(["VII", "VIII", "IX"] as const).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => setSyllabusGrade(g)}
+                className={`min-h-[38px] rounded-xl border px-3.5 text-xs font-bold ${
+                  syllabusGrade === g
+                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                    : "border-slate-200 bg-white text-slate-700"
+                }`}
+              >
+                Kelas {g}
+              </button>
+            ))}
+          </div>
+
+          <PaperPreview
+            title={`SILABUS LAYANAN PROGRAM BIMBINGAN DAN KONSELING — KELAS ${syllabusGrade}`}
+            subtitle={`Komponen Program: Layanan Dasar • Tahun Ajaran ${defaultAcademicYear}`}
+            kop={schoolMeta.kop}
+            signature={schoolMeta.signature}
+            initialPaperSize={schoolMeta.printSettings.paperSize}
+            initialOrientation="landscape"
+            onExportDocx={handleExportSyllabusDocx}
+          >
+            <table className="compact-table w-full border-collapse border border-black text-left text-[10px]">
+              <thead>
+                <tr>
+                  <th className="w-[18%] border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
+                  <th className="w-[24%] border border-black bg-slate-100 px-1.5 py-1">Alur Capaian Layanan BK</th>
+                  <th className="w-[26%] border border-black bg-slate-100 px-1.5 py-1">Tataran Internalisasi Tujuan</th>
+                  <th className="w-[10%] border border-black bg-slate-100 px-1.5 py-1">Bidang</th>
+                  <th className="w-[22%] border border-black bg-slate-100 px-1.5 py-1">Materi Layanan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {syllabusRows.map((r, i) => (
+                  <tr key={`${r.itemNumber}-${i}`}>
+                    <td className="border border-black px-1.5 py-1 font-semibold">{r.aspekPerkembangan || "-"}</td>
+                    <td className="border border-black px-1.5 py-1">{r.alurCapaian || "-"}</td>
+                    <td className="border border-black px-1.5 py-1">{r.tataranInternalisasi || "-"}</td>
+                    <td className="border border-black px-1.5 py-1 uppercase">{r.domain}</td>
+                    <td className="border border-black px-1.5 py-1 font-medium">{r.materiLayanan}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </PaperPreview>
         </div>
       )}
     </div>

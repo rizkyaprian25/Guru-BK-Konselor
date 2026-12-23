@@ -712,3 +712,176 @@ test("CRUD Edit & Hapus berjalan akurat pada Kasus, Surat Resmi, Dokumen 28 Modu
   const node2 = socioAfter.sociogram.nodes.find((n) => n.studentId === stu2.id);
   assert.equal(node2?.chosenPeerNames.length ?? 0, 0);
 });
+
+test("SKKPD 10 Tugas Perkembangan & 90 materi resmi (VII/VIII/IX) lengkap", async () => {
+  const { SKKPD_TEN_ASPECTS, SKKPD_ITEMS_BY_GRADE, buildModuleTeachingPackage } =
+    await import("../src/core/domain/skkpd-curriculum");
+  const { calculateAspectScores } = await import("../src/core/domain/imupd-scoring");
+  const {
+    buildProgramAnalytics,
+    generateAutoProtaEntries,
+    buildYearlyModuleRoadmap,
+  } = await import("../src/core/domain/program-generator");
+
+  assert.equal(SKKPD_TEN_ASPECTS.length, 10);
+  assert.equal(SKKPD_ITEMS_BY_GRADE.VII.length, 30);
+  assert.equal(SKKPD_ITEMS_BY_GRADE.VIII.length, 30);
+  assert.equal(SKKPD_ITEMS_BY_GRADE.IX.length, 30);
+
+  const itemsByGrade = {
+    VII: SKKPD_ITEMS_BY_GRADE.VII.map((x) => ({
+      ...x,
+      id: `33333333-3333-4333-8333-7000000000${String(x.itemNumber).padStart(2, "0")}`,
+      isActive: true,
+    })),
+    VIII: SKKPD_ITEMS_BY_GRADE.VIII.map((x) => ({
+      ...x,
+      id: `33333333-3333-4333-8333-8000000000${String(x.itemNumber).padStart(2, "0")}`,
+      isActive: true,
+    })),
+    IX: SKKPD_ITEMS_BY_GRADE.IX.map((x) => ({
+      ...x,
+      id: `33333333-3333-4333-8333-9000000000${String(x.itemNumber).padStart(2, "0")}`,
+      isActive: true,
+    })),
+  };
+
+  // Uji Ya/Tidak encoding (Ya=4, Tidak=1)
+  const answers: Record<string, 1 | 2 | 3 | 4> = {};
+  for (let i = 1; i <= 30; i++) {
+    answers[String(i)] = i <= 10 ? 4 : 1;
+  }
+  const aspectScores = calculateAspectScores(itemsByGrade.VII, answers);
+  assert.ok(aspectScores.length >= 5);
+
+  const profile = calculateImuPdProfile(itemsByGrade.VII, answers);
+  assert.equal(profile.totalFlaggedCount, 10);
+
+  const analytics = buildProgramAnalytics(
+    itemsByGrade,
+    [
+      {
+        id: "r1",
+        studentId: "s1",
+        classId: "cls-7a",
+        className: "7A",
+        gradeLevel: "VII",
+        answers,
+        analysis: profile,
+      },
+    ],
+    [{ id: "cls-7a", schoolId: "default", name: "7A", gradeLevel: "VII", academicYear: "2026/2027", homeroomTeacherId: null, homeroomTeacherName: null, studentCount: 32 }]
+  );
+  assert.equal(analytics.totalRespondents, 1);
+  assert.equal(
+    analytics.layananDasarSplit.kelasBesarPct +
+      analytics.layananDasarSplit.klasikalPct +
+      analytics.layananDasarSplit.mediaPct,
+    100
+  );
+  assert.ok(analytics.actionPlanRows.length >= 6);
+
+  const autoProta = generateAutoProtaEntries(
+    "2026/2027",
+    analytics.classTopicRankings,
+    itemsByGrade
+  );
+  assert.equal(autoProta.length, 36); // 12 per grade (6 Ganjil + 6 Genap)
+
+  const roadmap = buildYearlyModuleRoadmap(
+    "VII",
+    analytics.classTopicRankings[0],
+    itemsByGrade,
+    []
+  );
+  assert.equal(roadmap.length, 30);
+  const pkg = buildModuleTeachingPackage(roadmap[0], "DL");
+  assert.ok(pkg.lkpdQuestions.length >= 3);
+  assert.ok(pkg.tahapInti.includes("Berkesadaran"));
+});
+
+test("Pemetaan Kelas Siswa Baru: 24 soal, skoring server, sebaran heterogen & CSV", async () => {
+  const { STARTER_PLACEMENT_QUESTIONS } = await import(
+    "../src/core/domain/placement-questions-seed"
+  );
+  const {
+    scorePlacementSubmission,
+    shuffleQuestionsBySection,
+    generateBalancedClassMapping,
+    buildPlacementCsv,
+  } = await import("../src/core/domain/placement-engine");
+
+  assert.equal(STARTER_PLACEMENT_QUESTIONS.length, 24);
+  assert.equal(
+    STARTER_PLACEMENT_QUESTIONS.filter((q) => q.category === "literasi_baca").length,
+    8
+  );
+  assert.equal(
+    STARTER_PLACEMENT_QUESTIONS.filter((q) => q.category === "numerik").length,
+    8
+  );
+  assert.equal(
+    STARTER_PLACEMENT_QUESTIONS.filter((q) => q.category === "soal_cerita").length,
+    8
+  );
+
+  const fullQuestions = STARTER_PLACEMENT_QUESTIONS.map((q) => ({ ...q, isActive: true }));
+  const allCorrect: Record<string, "A" | "B" | "C" | "D"> = {};
+  for (const q of fullQuestions) allCorrect[q.id] = q.correctOption;
+
+  const perfect = scorePlacementSubmission(fullQuestions, allCorrect);
+  assert.equal(perfect.totalScore, 100);
+  assert.equal(perfect.readinessLevel, "mahir");
+
+  const shuffled = shuffleQuestionsBySection(fullQuestions, "PPDB-2026-001");
+  assert.equal(shuffled.length, 24);
+  assert.equal(shuffled[0].category, "literasi_baca");
+  assert.equal(shuffled[23].category, "soal_cerita");
+
+  const sampleSubs = Array.from({ length: 16 }, (_, i) => ({
+    id: `88888888-8888-4888-8888-8888888800${String(i + 1).padStart(2, "0")}`,
+    academicYear: "2026/2027",
+    registrationNo: `PPDB-${i + 1}`,
+    fullName: `Siswa ${i + 1}`,
+    gender: (i % 2 === 0 ? "L" : "P") as "L" | "P",
+    originSchool: i % 3 === 0 ? "SDN A" : i % 3 === 1 ? "SDN B" : "SDN C",
+    literasiScore: 40 + ((i * 7) % 60),
+    numerikScore: 40 + ((i * 5) % 60),
+    soalCeritaScore: 40 + ((i * 3) % 60),
+    totalScore: 30 + i * 4,
+    correctCount: 8 + (i % 15),
+    totalQuestions: 24,
+    readinessLevel: (30 + i * 4 >= 75
+      ? "mahir"
+      : 30 + i * 4 >= 50
+        ? "cakap"
+        : "perlu_pendampingan") as "mahir" | "cakap" | "perlu_pendampingan",
+    screening: {
+      readingFluency: "lancar" as const,
+      studyHabit: "kadang_kadang" as const,
+      homeSupport: "didampingi_ortu" as const,
+      interestNote: "IPA",
+    },
+    assignedClassName: null,
+    counselorNote: null,
+    submittedAt: new Date().toISOString(),
+  }));
+
+  const hetero = generateBalancedClassMapping(sampleSubs, 4, "heterogen");
+  assert.equal(hetero.assignments.length, 16);
+  assert.equal(hetero.classSummaries.length, 4);
+  for (const cs of hetero.classSummaries) {
+    assert.equal(cs.totalStudents, 4);
+    assert.equal(cs.maleCount, 2);
+    assert.equal(cs.femaleCount, 2);
+  }
+
+  const csv = buildPlacementCsv(
+    sampleSubs.map((s, idx) => ({
+      ...s,
+      assignedClassName: hetero.assignments[idx].assignedClassName,
+    }))
+  );
+  assert.ok(csv.includes("Skor Literasi Baca"));
+  assert.ok(csv.includes("PPDB-1"));
+});

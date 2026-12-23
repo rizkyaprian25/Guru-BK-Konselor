@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type {
+import {
+  AssessmentTargetGrade,
   BkDomain,
   CaseRecordCreate,
   CounselingRequestCreate,
@@ -12,6 +13,11 @@ import type {
   ImuPdItem,
   ImuPdSubmitInput,
   NetriStudent,
+  PlacementQuestion,
+  PlacementQuestionUpsert,
+  PlacementSettings,
+  PlacementSubmission,
+  PlacementSubmitInput,
   ProgramBkDocument,
   ProtaProsemEntry,
   RplApproach,
@@ -41,6 +47,13 @@ import {
 import { EntityNotFoundError } from "@/core/api/response";
 import { calculateImuPdProfile } from "@/core/domain/imupd-scoring";
 import { generateLetterNumber, getNextEscalationLevel } from "@/core/domain/escalation-sp";
+import { SKKPD_ITEMS_BY_GRADE, type TargetGrade } from "@/core/domain/skkpd-curriculum";
+import { STARTER_PLACEMENT_QUESTIONS } from "@/core/domain/placement-questions-seed";
+import {
+  computePlacementClassSummaries,
+  generateClassNames,
+  scorePlacementSubmission,
+} from "@/core/domain/placement-engine";
 import { decryptSensitiveText, encryptSensitiveText } from "@/core/security/crypto";
 
 // Kunci fallback khusus mode development mock agar tidak gagal saat .env lokal belum dibuat
@@ -195,6 +208,7 @@ interface BkMemoryState {
   schoolProfile: SchoolBkProfile;
   counselorProfile: CounselorProfile;
   imuPdItems: ImuPdItem[];
+  imuPdItemsByGrade: Record<TargetGrade, ImuPdItem[]>;
   imuPdResponses: StoredImuPdResponse[];
   counselingRequests: StoredCounselingRequest[];
   dailyJournals: StoredDailyJournal[];
@@ -203,6 +217,41 @@ interface BkMemoryState {
   programBk: ProgramBkDocument;
   protaEntries: ProtaProsemEntry[];
   rplDocuments: RplDocument[];
+  placementQuestions: PlacementQuestion[];
+  placementSubmissions: PlacementSubmission[];
+  placementSettings: PlacementSettings;
+}
+
+const DEFAULT_PLACEMENT_SETTINGS: PlacementSettings = {
+  isOpen: true,
+  accessCode: "PPDB2026",
+  durationMinutes: 30,
+  academicYear: "2026/2027",
+  targetClassCount: 8,
+  strategy: "heterogen",
+};
+
+const SKKPD_INSTRUMENT_IDS: Record<TargetGrade, string> = {
+  VII: "33333333-3333-4333-8333-333333333707",
+  VIII: "33333333-3333-4333-8333-333333333808",
+  IX: "33333333-3333-4333-8333-333333333909",
+};
+
+function buildMockSkkpdByGrade(): Record<TargetGrade, ImuPdItem[]> {
+  const mk = (g: TargetGrade): ImuPdItem[] =>
+    SKKPD_ITEMS_BY_GRADE[g].map((it) => ({
+      id: `33333333-3333-4333-8333-${g === "VII" ? "7" : g === "VIII" ? "8" : "9"}${String(it.itemNumber).padStart(11, "0")}`,
+      itemNumber: it.itemNumber,
+      domain: it.domain,
+      statementText: it.statementText,
+      alurCapaian: it.alurCapaian,
+      materiLayanan: it.materiLayanan,
+      aspekPerkembangan: it.aspekPerkembangan,
+      tataranInternalisasi: it.tataranInternalisasi,
+      targetGrade: g,
+      isActive: true,
+    }));
+  return { VII: mk("VII"), VIII: mk("VIII"), IX: mk("IX") };
 }
 
 function findStudentOrThrowMock(studentId: string): NetriStudent {
@@ -531,6 +580,7 @@ function createInitialState(): BkMemoryState {
       educationHistory: [{ degree: "S1", discipline: "Bimbingan dan Konseling" }],
     },
     imuPdItems: items,
+    imuPdItemsByGrade: buildMockSkkpdByGrade(),
     imuPdResponses: responses,
     counselingRequests: requests,
     dailyJournals: journals,
@@ -539,6 +589,12 @@ function createInitialState(): BkMemoryState {
     programBk,
     protaEntries,
     rplDocuments,
+    placementQuestions: STARTER_PLACEMENT_QUESTIONS.map((q) => ({
+      ...q,
+      isActive: true,
+    })),
+    placementSubmissions: [],
+    placementSettings: { ...DEFAULT_PLACEMENT_SETTINGS },
   };
 }
 
@@ -820,14 +876,17 @@ export async function getImuPdDataset() {
       submittedAt: r.submittedAt,
     }));
 
-    const classProfiles = buildClassProfilesSummary(
+    const itemsByGrade = st.imuPdItemsByGrade;
+    const classProfiles = buildClassProfilesSummaryByGrade(
       MOCK_NETRI_CLASSES,
-      st.imuPdItems,
+      itemsByGrade,
       responses
     );
 
     return {
-      items: st.imuPdItems,
+      items: itemsByGrade.VII,
+      itemsByGrade,
+      activeInstrumentIds: SKKPD_INSTRUMENT_IDS,
       responses,
       classProfiles,
     };
@@ -838,35 +897,106 @@ export async function getImuPdDataset() {
     getActiveNetriSchool(),
     listNetriClassesFromSupabase(),
   ]);
-  const instrumentId = await getActiveImuPdInstrumentIdSupabase(school.activeAcademicYear);
+
+  // Cek apakah 3 instrumen SKKPD (VII/VIII/IX) sudah tersedia di DB
+  const { data: skkpdInsts } = await supabase
+    .from("assessment_instruments")
+    .select("id, target_grade")
+    .eq("code", "IMUPD_SKKPD")
+    .eq("is_active", true);
+
+  const hasSkkpd = Boolean(skkpdInsts && skkpdInsts.length > 0);
+  const activeInstrumentIds: Record<TargetGrade, string> = {
+    VII: skkpdInsts?.find((r) => r.target_grade === "VII")?.id ?? SKKPD_INSTRUMENT_IDS.VII,
+    VIII: skkpdInsts?.find((r) => r.target_grade === "VIII")?.id ?? SKKPD_INSTRUMENT_IDS.VIII,
+    IX: skkpdInsts?.find((r) => r.target_grade === "IX")?.id ?? SKKPD_INSTRUMENT_IDS.IX,
+  };
+
+  const legacyInstrumentId = await getActiveImuPdInstrumentIdSupabase(school.activeAcademicYear);
+  const targetInstIds = hasSkkpd
+    ? Array.from(new Set(skkpdInsts!.map((r) => r.id)))
+    : [legacyInstrumentId];
 
   const [itemsRes, responsesRes] = await Promise.all([
     supabase
       .from("assessment_items")
-      .select("id, item_number, domain, statement_text, alur_capaian, materi_layanan, is_active")
-      .eq("instrument_id", instrumentId)
+      .select(
+        hasSkkpd
+          ? "id, instrument_id, item_number, domain, statement_text, alur_capaian, materi_layanan, aspek_perkembangan, tataran_internalisasi, target_grade, is_active"
+          : "id, instrument_id, item_number, domain, statement_text, alur_capaian, materi_layanan, is_active"
+      )
+      .in("instrument_id", targetInstIds)
       .order("item_number", { ascending: true }),
     supabase
       .from("assessment_responses")
       .select(
-        "id, netri_student_id, netri_class_id, academic_year, answers_json, domain_scores_json, overall_percentage, urgency_level, recommended_service, free_text_concern_enc, submitted_at"
+        "id, netri_student_id, netri_class_id, instrument_id, academic_year, answers_json, domain_scores_json, overall_percentage, urgency_level, recommended_service, free_text_concern_enc, submitted_at"
       )
-      .eq("instrument_id", instrumentId)
       .order("submitted_at", { ascending: false }),
   ]);
 
   if (itemsRes.error) throw itemsRes.error;
   if (responsesRes.error) throw responsesRes.error;
 
-  const items: ImuPdItem[] = (itemsRes.data ?? []).map((row) => ({
-    id: row.id,
-    itemNumber: row.item_number,
-    domain: (row.domain as BkDomain) ?? "pribadi",
-    statementText: row.statement_text,
-    alurCapaian: row.alur_capaian,
-    materiLayanan: row.materi_layanan,
-    isActive: row.is_active,
-  }));
+  const instIdToGrade = new Map<string, TargetGrade>();
+  if (hasSkkpd) {
+    for (const r of skkpdInsts!) {
+      if (r.target_grade === "VII" || r.target_grade === "VIII" || r.target_grade === "IX") {
+        instIdToGrade.set(r.id, r.target_grade);
+      }
+    }
+  }
+
+  const rawItemRows = (itemsRes.data ?? []) as unknown as Array<{
+    id: string;
+    instrument_id: string;
+    item_number: number;
+    domain: string;
+    statement_text: string;
+    alur_capaian: string;
+    materi_layanan: string;
+    aspek_perkembangan?: string;
+    tataran_internalisasi?: string;
+    target_grade?: string;
+    is_active: boolean;
+  }>;
+
+  const itemsByGrade: Record<TargetGrade, ImuPdItem[]> = { VII: [], VIII: [], IX: [] };
+  const allActiveItems: ImuPdItem[] = rawItemRows.map((row) => {
+    const inferredGrade =
+      (row.target_grade === "VII" || row.target_grade === "VIII" || row.target_grade === "IX"
+        ? row.target_grade
+        : instIdToGrade.get(row.instrument_id)) ?? "ALL";
+    const item: ImuPdItem = {
+      id: row.id,
+      itemNumber: row.item_number,
+      domain: (row.domain as BkDomain) ?? "pribadi",
+      statementText: row.statement_text,
+      alurCapaian: row.alur_capaian,
+      materiLayanan: row.materi_layanan,
+      aspekPerkembangan: row.aspek_perkembangan ?? "",
+      tataranInternalisasi: row.tataran_internalisasi ?? "",
+      targetGrade: inferredGrade,
+      isActive: row.is_active,
+    };
+    if (inferredGrade === "VII" || inferredGrade === "VIII" || inferredGrade === "IX") {
+      itemsByGrade[inferredGrade].push(item);
+    }
+    return item;
+  });
+
+  if (!hasSkkpd) {
+    // Jika migrasi 008 belum dijalankan di DB, pakai fallback katalog resmi untuk tampilan perencanaan
+    const mockByGrade = buildMockSkkpdByGrade();
+    itemsByGrade.VII = allActiveItems.length > 0 ? allActiveItems : mockByGrade.VII;
+    itemsByGrade.VIII = allActiveItems.length > 0 ? allActiveItems : mockByGrade.VIII;
+    itemsByGrade.IX = allActiveItems.length > 0 ? allActiveItems : mockByGrade.IX;
+  } else {
+    const mockByGrade = buildMockSkkpdByGrade();
+    (["VII", "VIII", "IX"] as const).forEach((g) => {
+      if (itemsByGrade[g].length === 0) itemsByGrade[g] = mockByGrade[g];
+    });
+  }
 
   const studentIds = (responsesRes.data ?? []).map((r) => r.netri_student_id);
   const studentsMap = await getStudentsMapByIdsFromSupabase(studentIds);
@@ -876,6 +1006,8 @@ export async function getImuPdDataset() {
     const stu = studentsMap.get(row.netri_student_id);
     const cls = classesMap.get(row.netri_class_id);
     const answers = (row.answers_json ?? {}) as Record<string, 1 | 2 | 3 | 4>;
+    const gradeLevel = (stu?.gradeLevel ?? cls?.gradeLevel ?? "VII") as TargetGrade;
+    const itemPool = itemsByGrade[gradeLevel] ?? allActiveItems;
 
     return {
       id: row.id,
@@ -883,12 +1015,12 @@ export async function getImuPdDataset() {
       studentName: stu?.fullName ?? `Siswa (${row.netri_student_id})`,
       classId: row.netri_class_id,
       className: stu?.className ?? cls?.name ?? "-",
-      gradeLevel: stu?.gradeLevel ?? cls?.gradeLevel ?? "VII",
+      gradeLevel,
       academicYear: row.academic_year,
       answers,
       analysis: normalizeAnalysisFromDb(
         row.domain_scores_json,
-        items,
+        itemPool,
         answers,
         Number(row.overall_percentage),
         row.urgency_level as UrgencyLevel,
@@ -899,22 +1031,31 @@ export async function getImuPdDataset() {
     };
   });
 
-  const classProfiles = buildClassProfilesSummary(classes, items, responses);
+  const classProfiles = buildClassProfilesSummaryByGrade(classes, itemsByGrade, responses);
 
-  return { items, responses, classProfiles };
+  return {
+    items: hasSkkpd ? itemsByGrade.VII : allActiveItems,
+    itemsByGrade,
+    activeInstrumentIds: hasSkkpd
+      ? activeInstrumentIds
+      : { VII: legacyInstrumentId, VIII: legacyInstrumentId, IX: legacyInstrumentId },
+    responses,
+    classProfiles,
+  };
 }
 
-function buildClassProfilesSummary(
+function buildClassProfilesSummaryByGrade(
   classes: readonly {
     id: string;
     name: string;
     gradeLevel: "VII" | "VIII" | "IX";
     studentCount: number;
   }[],
-  items: ImuPdItem[],
+  itemsByGrade: Record<TargetGrade, ImuPdItem[]>,
   responses: DecryptedImuPdResponse[]
 ) {
   return classes.map((cls) => {
+    const gradeItems = (itemsByGrade[cls.gradeLevel] ?? []).filter((item) => item.isActive);
     const classResps = responses.filter((r) => r.classId === cls.id);
     const domains: BkDomain[] = ["pribadi", "sosial", "belajar", "karir"];
     const averagePercentageByDomain = {
@@ -934,15 +1075,23 @@ function buildClassProfilesSummary(
       }
     }
 
-    const topPriorityTopics = items
-      .filter((item) => item.isActive)
-      .map((item) => {
-        const affectedCount = classResps.filter(
-          (r) => (r.answers[String(item.itemNumber)] ?? 1) >= 3
-        ).length;
+    const counted = gradeItems.map((item) => ({
+      item,
+      affectedCount: classResps.filter(
+        (r) => (r.answers[String(item.itemNumber)] ?? 1) >= 3
+      ).length,
+    }));
+    const totalFlagged = counted.reduce((acc, c) => acc + c.affectedCount, 0);
+
+    const topPriorityTopics = counted
+      .map(({ item, affectedCount }) => {
         const affectedPercentage =
           classResps.length > 0
             ? Math.round((affectedCount / classResps.length) * 100)
+            : 0;
+        const sharePercentage =
+          totalFlagged > 0
+            ? Number(((affectedCount / totalFlagged) * 100).toFixed(2))
             : 0;
         return {
           itemNumber: item.itemNumber,
@@ -950,10 +1099,14 @@ function buildClassProfilesSummary(
           materiLayanan: item.materiLayanan,
           affectedCount,
           affectedPercentage,
+          sharePercentage,
+          aspekPerkembangan: item.aspekPerkembangan,
+          tataranInternalisasi: item.tataranInternalisasi,
+          alurCapaian: item.alurCapaian,
         };
       })
-      .sort((a, b) => b.affectedPercentage - a.affectedPercentage)
-      .slice(0, 5);
+      .sort((a, b) => b.affectedPercentage - a.affectedPercentage || a.itemNumber - b.itemNumber)
+      .slice(0, 10);
 
     return {
       classId: cls.id,
@@ -980,7 +1133,8 @@ export async function submitImuPdResponse(input: ImuPdSubmitInput) {
     }
 
     const student = findStudentOrThrowMock(input.studentId);
-    const analysis = calculateImuPdProfile(st.imuPdItems, input.answers);
+    const gradePool = st.imuPdItemsByGrade[student.gradeLevel] ?? st.imuPdItems;
+    const analysis = calculateImuPdProfile(gradePool, input.answers);
 
     const record: StoredImuPdResponse = {
       id: randomUUID(),
@@ -1034,10 +1188,17 @@ export async function submitImuPdResponse(input: ImuPdSubmitInput) {
     };
   }
 
-  const [student, instrumentId] = await Promise.all([
-    getStudentByIdFromSupabase(input.studentId),
-    getActiveImuPdInstrumentIdSupabase(input.academicYear),
-  ]);
+  const student = await getStudentByIdFromSupabase(input.studentId);
+  const { data: gradeInst } = await supabase
+    .from("assessment_instruments")
+    .select("id")
+    .eq("code", "IMUPD_SKKPD")
+    .eq("target_grade", student.gradeLevel)
+    .eq("is_active", true)
+    .maybeSingle();
+
+  const instrumentId =
+    gradeInst?.id ?? (await getActiveImuPdInstrumentIdSupabase(input.academicYear));
 
   const { data: itemRows, error: itemErr } = await supabase
     .from("assessment_items")
@@ -1054,6 +1215,9 @@ export async function submitImuPdResponse(input: ImuPdSubmitInput) {
     statementText: row.statement_text,
     alurCapaian: row.alur_capaian,
     materiLayanan: row.materi_layanan,
+    aspekPerkembangan: "",
+    tataranInternalisasi: "",
+    targetGrade: student.gradeLevel,
     isActive: row.is_active,
   }));
 
@@ -1095,40 +1259,80 @@ export async function submitImuPdResponse(input: ImuPdSubmitInput) {
 }
 
 export async function upsertImuPdItem(
-  itemInput: Omit<ImuPdItem, "id"> & { id?: string }
+  itemInput: Omit<ImuPdItem, "id" | "aspekPerkembangan" | "tataranInternalisasi" | "targetGrade"> & {
+    id?: string;
+    aspekPerkembangan?: string;
+    tataranInternalisasi?: string;
+    targetGrade?: AssessmentTargetGrade;
+  }
 ): Promise<ImuPdItem> {
+  const targetGrade: TargetGrade =
+    itemInput.targetGrade === "VIII" || itemInput.targetGrade === "IX"
+      ? itemInput.targetGrade
+      : "VII";
+  const normalized: Omit<ImuPdItem, "id"> = {
+    itemNumber: itemInput.itemNumber,
+    domain: itemInput.domain,
+    statementText: itemInput.statementText,
+    alurCapaian: itemInput.alurCapaian,
+    materiLayanan: itemInput.materiLayanan,
+    aspekPerkembangan: itemInput.aspekPerkembangan ?? "",
+    tataranInternalisasi: itemInput.tataranInternalisasi ?? "",
+    targetGrade,
+    isActive: itemInput.isActive,
+  };
+
   if (!isSupabaseMode()) {
     const st = getState();
+    const list = st.imuPdItemsByGrade[targetGrade];
     if (itemInput.id) {
-      const idx = st.imuPdItems.findIndex((x) => x.id === itemInput.id);
+      const idx = list.findIndex((x) => x.id === itemInput.id);
       if (idx !== -1) {
-        st.imuPdItems[idx] = { ...itemInput, id: itemInput.id };
-        return st.imuPdItems[idx];
+        list[idx] = { ...normalized, id: itemInput.id };
+        return list[idx];
       }
     }
-    const created: ImuPdItem = {
-      ...itemInput,
-      id: randomUUID(),
-    };
-    st.imuPdItems.push(created);
-    st.imuPdItems.sort((a, b) => a.itemNumber - b.itemNumber);
+    const existingNumIdx = list.findIndex((x) => x.itemNumber === normalized.itemNumber);
+    if (existingNumIdx !== -1) {
+      list[existingNumIdx] = { ...normalized, id: list[existingNumIdx].id };
+      return list[existingNumIdx];
+    }
+    const created: ImuPdItem = { ...normalized, id: randomUUID() };
+    list.push(created);
+    list.sort((a, b) => a.itemNumber - b.itemNumber);
     return created;
   }
 
   const supabase = getBkSupabaseClient();
   const school = await getActiveNetriSchool();
-  const instrumentId = await getActiveImuPdInstrumentIdSupabase(school.activeAcademicYear);
+  const { data: gradeInst } = await supabase
+    .from("assessment_instruments")
+    .select("id")
+    .eq("code", "IMUPD_SKKPD")
+    .eq("target_grade", targetGrade)
+    .eq("is_active", true)
+    .maybeSingle();
+
+  const instrumentId =
+    gradeInst?.id ?? (await getActiveImuPdInstrumentIdSupabase(school.activeAcademicYear));
 
   if (itemInput.id) {
     const { data, error } = await supabase
       .from("assessment_items")
       .update({
-        item_number: itemInput.itemNumber,
-        domain: itemInput.domain,
-        statement_text: itemInput.statementText,
-        alur_capaian: itemInput.alurCapaian,
-        materi_layanan: itemInput.materiLayanan,
-        is_active: itemInput.isActive,
+        item_number: normalized.itemNumber,
+        domain: normalized.domain,
+        statement_text: normalized.statementText,
+        alur_capaian: normalized.alurCapaian,
+        materi_layanan: normalized.materiLayanan,
+        ...(gradeInst
+          ? {
+              aspek_perkembangan: normalized.aspekPerkembangan,
+              tataran_internalisasi: normalized.tataranInternalisasi,
+              target_grade: targetGrade,
+            }
+          : {}),
+        is_active: normalized.isActive,
       })
       .eq("id", itemInput.id)
       .select("id, item_number, domain, statement_text, alur_capaian, materi_layanan, is_active")
@@ -1142,6 +1346,9 @@ export async function upsertImuPdItem(
       statementText: data.statement_text,
       alurCapaian: data.alur_capaian,
       materiLayanan: data.materi_layanan,
+      aspekPerkembangan: normalized.aspekPerkembangan,
+      tataranInternalisasi: normalized.tataranInternalisasi,
+      targetGrade,
       isActive: data.is_active,
     };
   }
@@ -1151,12 +1358,19 @@ export async function upsertImuPdItem(
     .upsert(
       {
         instrument_id: instrumentId,
-        item_number: itemInput.itemNumber,
-        domain: itemInput.domain,
-        statement_text: itemInput.statementText,
-        alur_capaian: itemInput.alurCapaian,
-        materi_layanan: itemInput.materiLayanan,
-        is_active: itemInput.isActive,
+        item_number: normalized.itemNumber,
+        domain: normalized.domain,
+        statement_text: normalized.statementText,
+        alur_capaian: normalized.alurCapaian,
+        materi_layanan: normalized.materiLayanan,
+        ...(gradeInst
+          ? {
+              aspek_perkembangan: normalized.aspekPerkembangan,
+              tataran_internalisasi: normalized.tataranInternalisasi,
+              target_grade: targetGrade,
+            }
+          : {}),
+        is_active: normalized.isActive,
       },
       { onConflict: "instrument_id,item_number" }
     )
@@ -1171,6 +1385,9 @@ export async function upsertImuPdItem(
     statementText: data.statement_text,
     alurCapaian: data.alur_capaian,
     materiLayanan: data.materi_layanan,
+    aspekPerkembangan: normalized.aspekPerkembangan,
+    tataranInternalisasi: normalized.tataranInternalisasi,
+    targetGrade,
     isActive: data.is_active,
   };
 }
@@ -2446,7 +2663,9 @@ export async function getProgramSuite(): Promise<{
 }
 
 export async function updateProgramSuite(payload: {
-  programBk?: Pick<ProgramBkDocument, "visionMissionHtml" | "needDescriptionHtml">;
+  programBk?: Pick<ProgramBkDocument, "visionMissionHtml" | "needDescriptionHtml"> & {
+    customSections?: Record<string, string>;
+  };
   protaEntries?: ProtaProsemEntry[];
   rplDocument?: RplDocument;
 }) {
@@ -2455,7 +2674,11 @@ export async function updateProgramSuite(payload: {
     if (payload.programBk) {
       st.programBk = {
         ...st.programBk,
-        ...payload.programBk,
+        visionMissionHtml: payload.programBk.visionMissionHtml,
+        needDescriptionHtml: payload.programBk.needDescriptionHtml,
+        customSections: payload.programBk.customSections
+          ? { ...st.programBk.customSections, ...payload.programBk.customSections }
+          : st.programBk.customSections,
         updatedAt: new Date().toISOString(),
       };
     }
@@ -2483,6 +2706,21 @@ export async function updateProgramSuite(payload: {
   const school = await getActiveNetriSchool();
 
   if (payload.programBk) {
+    let mergedCustom: Record<string, string> | undefined;
+    if (payload.programBk.customSections) {
+      const { data: existingProg } = await supabase
+        .from("program_bk_documents")
+        .select("custom_sections_json")
+        .eq("netri_school_id", school.id)
+        .eq("academic_year", school.activeAcademicYear)
+        .eq("semester", school.activeSemester)
+        .maybeSingle();
+      mergedCustom = {
+        ...((existingProg?.custom_sections_json ?? {}) as Record<string, string>),
+        ...payload.programBk.customSections,
+      };
+    }
+
     const { error } = await supabase.from("program_bk_documents").upsert(
       {
         netri_school_id: school.id,
@@ -2490,6 +2728,7 @@ export async function updateProgramSuite(payload: {
         semester: school.activeSemester,
         vision_mission_html: payload.programBk.visionMissionHtml,
         need_description_html: payload.programBk.needDescriptionHtml,
+        ...(mergedCustom ? { custom_sections_json: mergedCustom } : {}),
         updated_at: new Date().toISOString(),
       },
       { onConflict: "netri_school_id,academic_year,semester" }
@@ -2642,4 +2881,374 @@ export async function saveHomeroomAssignments(
   }
 
   return listHomeroomSettings();
+}
+
+// ============================================================================
+// PEMETAAN KELAS SISWA BARU (PPDB / KELAS VII — Literasi Baca, Numerik, Soal Cerita)
+// ============================================================================
+
+export async function getPlacementSettings(): Promise<PlacementSettings> {
+  if (!isSupabaseMode()) {
+    return { ...getState().placementSettings };
+  }
+
+  const suite = await getProgramSuite();
+  const raw = suite.programBk.customSections?.placementSettings;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<PlacementSettings>;
+      return { ...DEFAULT_PLACEMENT_SETTINGS, ...parsed };
+    } catch {
+      return { ...DEFAULT_PLACEMENT_SETTINGS };
+    }
+  }
+  return { ...DEFAULT_PLACEMENT_SETTINGS };
+}
+
+export async function updatePlacementSettings(
+  patch: Partial<PlacementSettings>
+): Promise<PlacementSettings> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    st.placementSettings = { ...st.placementSettings, ...patch };
+    return { ...st.placementSettings };
+  }
+
+  const suite = await getProgramSuite();
+  const current = await getPlacementSettings();
+  const next: PlacementSettings = { ...current, ...patch };
+  await updateProgramSuite({
+    programBk: {
+      visionMissionHtml: suite.programBk.visionMissionHtml,
+      needDescriptionHtml: suite.programBk.needDescriptionHtml,
+      customSections: { placementSettings: JSON.stringify(next) },
+    },
+  });
+  return next;
+}
+
+export async function listPlacementQuestions(
+  includeInactive = false
+): Promise<PlacementQuestion[]> {
+  if (!isSupabaseMode()) {
+    const list = getState().placementQuestions;
+    return (includeInactive ? list : list.filter((q) => q.isActive)).sort(
+      (a, b) => a.questionNumber - b.questionNumber
+    );
+  }
+
+  const supabase = getBkSupabaseClient();
+  let query = supabase
+    .from("placement_questions")
+    .select(
+      "id, question_number, category, passage_text, question_text, options_json, correct_option, difficulty, is_active"
+    )
+    .order("question_number", { ascending: true });
+  if (!includeInactive) {
+    query = query.eq("is_active", true);
+  }
+  const { data, error } = await query;
+  if (error) throw error;
+
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    questionNumber: row.question_number,
+    category: row.category as PlacementQuestion["category"],
+    passageText: row.passage_text ?? "",
+    questionText: row.question_text,
+    options: (row.options_json ?? []) as PlacementQuestion["options"],
+    correctOption: row.correct_option as PlacementQuestion["correctOption"],
+    difficulty: (row.difficulty ?? "sedang") as PlacementQuestion["difficulty"],
+    isActive: row.is_active,
+  }));
+}
+
+export async function upsertPlacementQuestion(
+  input: PlacementQuestionUpsert
+): Promise<PlacementQuestion> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    if (input.id) {
+      const idx = st.placementQuestions.findIndex((q) => q.id === input.id);
+      if (idx !== -1) {
+        st.placementQuestions[idx] = { ...input, id: input.id };
+        return st.placementQuestions[idx];
+      }
+    }
+    const created: PlacementQuestion = { ...input, id: randomUUID() };
+    st.placementQuestions.push(created);
+    st.placementQuestions.sort((a, b) => a.questionNumber - b.questionNumber);
+    return created;
+  }
+
+  const supabase = getBkSupabaseClient();
+  const school = await getActiveNetriSchool();
+  const payload = {
+    ...(input.id ? { id: input.id } : {}),
+    netri_school_id: school.id,
+    question_number: input.questionNumber,
+    category: input.category,
+    passage_text: input.passageText ?? "",
+    question_text: input.questionText,
+    options_json: input.options,
+    correct_option: input.correctOption,
+    difficulty: input.difficulty,
+    is_active: input.isActive,
+  };
+
+  const { data, error } = await supabase
+    .from("placement_questions")
+    .upsert(payload, { onConflict: input.id ? "id" : "netri_school_id,question_number" })
+    .select(
+      "id, question_number, category, passage_text, question_text, options_json, correct_option, difficulty, is_active"
+    )
+    .single();
+  if (error) throw error;
+
+  return {
+    id: data.id,
+    questionNumber: data.question_number,
+    category: data.category as PlacementQuestion["category"],
+    passageText: data.passage_text ?? "",
+    questionText: data.question_text,
+    options: (data.options_json ?? []) as PlacementQuestion["options"],
+    correctOption: data.correct_option as PlacementQuestion["correctOption"],
+    difficulty: (data.difficulty ?? "sedang") as PlacementQuestion["difficulty"],
+    isActive: data.is_active,
+  };
+}
+
+export async function deletePlacementQuestion(id: string): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    st.placementQuestions = st.placementQuestions.filter((q) => q.id !== id);
+    return { deleted: true, id };
+  }
+  const supabase = getBkSupabaseClient();
+  const { error } = await supabase.from("placement_questions").delete().eq("id", id);
+  if (error) throw error;
+  return { deleted: true, id };
+}
+
+export async function listPlacementSubmissions(): Promise<PlacementSubmission[]> {
+  if (!isSupabaseMode()) {
+    return [...getState().placementSubmissions].sort(
+      (a, b) => b.totalScore - a.totalScore || a.fullName.localeCompare(b.fullName, "id")
+    );
+  }
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("placement_submissions")
+    .select(
+      "id, academic_year, registration_no, full_name, gender, origin_school, screening_json, literasi_score, numerik_score, soal_cerita_score, total_score, correct_count, total_questions, readiness_level, assigned_class_name, counselor_note, submitted_at"
+    )
+    .order("total_score", { ascending: false });
+  if (error) throw error;
+
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    academicYear: row.academic_year,
+    registrationNo: row.registration_no,
+    fullName: row.full_name,
+    gender: row.gender as "L" | "P",
+    originSchool: row.origin_school,
+    literasiScore: row.literasi_score,
+    numerikScore: row.numerik_score,
+    soalCeritaScore: row.soal_cerita_score,
+    totalScore: row.total_score,
+    correctCount: row.correct_count,
+    totalQuestions: row.total_questions,
+    readinessLevel: row.readiness_level as PlacementSubmission["readinessLevel"],
+    screening: (row.screening_json ?? {
+      readingFluency: "cukup_lancar",
+      studyHabit: "kadang_kadang",
+      homeSupport: "didampingi_ortu",
+      interestNote: "",
+    }) as PlacementSubmission["screening"],
+    assignedClassName: row.assigned_class_name,
+    counselorNote: row.counselor_note,
+    submittedAt: row.submitted_at,
+  }));
+}
+
+export async function submitPlacementSubmission(input: PlacementSubmitInput) {
+  const settings = await getPlacementSettings();
+  if (!settings.isOpen) {
+    throw new Error("Sesi tes pemetaan siswa baru sedang ditutup oleh Guru BK.");
+  }
+  if (
+    settings.accessCode.trim() &&
+    (input.accessCode ?? "").trim().toUpperCase() !==
+      settings.accessCode.trim().toUpperCase()
+  ) {
+    throw new Error("Kode akses PPDB tidak sesuai. Periksa kembali kode dari panitia/Guru BK.");
+  }
+
+  const questions = await listPlacementQuestions(false);
+  const scored = scorePlacementSubmission(questions, input.answers);
+
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const existing = st.placementSubmissions.find(
+      (s) =>
+        s.academicYear === input.academicYear &&
+        s.registrationNo.toLowerCase() === input.registrationNo.toLowerCase()
+    );
+    const record: PlacementSubmission = {
+      id: existing?.id ?? randomUUID(),
+      academicYear: input.academicYear,
+      registrationNo: input.registrationNo,
+      fullName: input.fullName,
+      gender: input.gender,
+      originSchool: input.originSchool,
+      literasiScore: scored.literasiScore,
+      numerikScore: scored.numerikScore,
+      soalCeritaScore: scored.soalCeritaScore,
+      totalScore: scored.totalScore,
+      correctCount: scored.correctCount,
+      totalQuestions: scored.totalQuestions,
+      readinessLevel: scored.readinessLevel,
+      screening: input.screening,
+      assignedClassName: existing?.assignedClassName ?? null,
+      counselorNote: existing?.counselorNote ?? null,
+      submittedAt: new Date().toISOString(),
+    };
+    st.placementSubmissions = [
+      record,
+      ...st.placementSubmissions.filter((s) => s.id !== record.id),
+    ];
+    return {
+      id: record.id,
+      fullName: record.fullName,
+      registrationNo: record.registrationNo,
+      totalQuestions: record.totalQuestions,
+      submittedAt: record.submittedAt,
+    };
+  }
+
+  const supabase = getBkSupabaseClient();
+  const school = await getActiveNetriSchool();
+  const { data, error } = await supabase
+    .from("placement_submissions")
+    .upsert(
+      {
+        netri_school_id: school.id,
+        academic_year: input.academicYear,
+        registration_no: input.registrationNo,
+        full_name: input.fullName,
+        gender: input.gender,
+        origin_school: input.originSchool,
+        answers_json: input.answers,
+        screening_json: input.screening,
+        literasi_score: scored.literasiScore,
+        numerik_score: scored.numerikScore,
+        soal_cerita_score: scored.soalCeritaScore,
+        total_score: scored.totalScore,
+        correct_count: scored.correctCount,
+        total_questions: scored.totalQuestions,
+        readiness_level: scored.readinessLevel,
+        idempotency_key: input.idempotencyKey,
+        submitted_at: new Date().toISOString(),
+      },
+      { onConflict: "netri_school_id,academic_year,registration_no" }
+    )
+    .select("id, full_name, registration_no, total_questions, submitted_at")
+    .single();
+  if (error) throw error;
+
+  return {
+    id: data.id,
+    fullName: data.full_name,
+    registrationNo: data.registration_no,
+    totalQuestions: data.total_questions,
+    submittedAt: data.submitted_at,
+  };
+}
+
+export async function updatePlacementAssignments(
+  assignments: Array<{ submissionId: string; assignedClassName: string | null }>
+) {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const map = new Map(assignments.map((a) => [a.submissionId, a.assignedClassName]));
+    st.placementSubmissions = st.placementSubmissions.map((s) =>
+      map.has(s.id) ? { ...s, assignedClassName: map.get(s.id) ?? null } : s
+    );
+    const settings = st.placementSettings;
+    return {
+      submissions: await listPlacementSubmissions(),
+      classSummaries: computePlacementClassSummaries(
+        st.placementSubmissions,
+        generateClassNames(settings.targetClassCount)
+      ),
+    };
+  }
+
+  const supabase = getBkSupabaseClient();
+  for (const a of assignments) {
+    const { error } = await supabase
+      .from("placement_submissions")
+      .update({ assigned_class_name: a.assignedClassName })
+      .eq("id", a.submissionId);
+    if (error) throw error;
+  }
+
+  const [submissions, settings] = await Promise.all([
+    listPlacementSubmissions(),
+    getPlacementSettings(),
+  ]);
+  return {
+    submissions,
+    classSummaries: computePlacementClassSummaries(
+      submissions,
+      generateClassNames(settings.targetClassCount)
+    ),
+  };
+}
+
+export async function updatePlacementSubmission(
+  id: string,
+  patch: { assignedClassName?: string | null; counselorNote?: string | null }
+) {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    const target = st.placementSubmissions.find((s) => s.id === id);
+    if (!target) throw new EntityNotFoundError("Data peserta pemetaan tidak ditemukan.");
+    if (patch.assignedClassName !== undefined) {
+      target.assignedClassName = patch.assignedClassName;
+    }
+    if (patch.counselorNote !== undefined) {
+      target.counselorNote = patch.counselorNote;
+    }
+    return target;
+  }
+
+  const supabase = getBkSupabaseClient();
+  const { data, error } = await supabase
+    .from("placement_submissions")
+    .update({
+      ...(patch.assignedClassName !== undefined
+        ? { assigned_class_name: patch.assignedClassName }
+        : {}),
+      ...(patch.counselorNote !== undefined ? { counselor_note: patch.counselorNote } : {}),
+    })
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new EntityNotFoundError("Data peserta pemetaan tidak ditemukan.");
+  const all = await listPlacementSubmissions();
+  return all.find((s) => s.id === id) ?? null;
+}
+
+export async function deletePlacementSubmission(id: string): Promise<{ deleted: true; id: string }> {
+  if (!isSupabaseMode()) {
+    const st = getState();
+    st.placementSubmissions = st.placementSubmissions.filter((s) => s.id !== id);
+    return { deleted: true, id };
+  }
+  const supabase = getBkSupabaseClient();
+  const { error } = await supabase.from("placement_submissions").delete().eq("id", id);
+  if (error) throw error;
+  return { deleted: true, id };
 }

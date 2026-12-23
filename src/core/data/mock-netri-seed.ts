@@ -247,6 +247,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya merasa sulit mengendalikan emosi atau mudah tersinggung.",
     alurCapaian: "Mengelola ekspresi perasaan diri secara sehat tanpa konflik",
     materiLayanan: "Kematangan Emosi Remaja SMP",
+    aspekPerkembangan: "Kematangan Emosi",
+    tataranInternalisasi: "Mengelola ekspresi perasaan secara sehat",
+    targetGrade: "VII",
     isActive: true,
   },
   {
@@ -256,6 +259,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya sering merasa kurang percaya diri dengan kemampuan diri sendiri.",
     alurCapaian: "Menerima kondisi diri secara positif dan menghargai kelebihan",
     materiLayanan: "Membangun Rasa Percaya Diri",
+    aspekPerkembangan: "Pengembangan Pribadi",
+    tataranInternalisasi: "Menerima kondisi diri secara positif",
+    targetGrade: "VII",
     isActive: true,
   },
   {
@@ -265,6 +271,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya merasa canggung dan sulit beradaptasi di lingkungan sekolah baru.",
     alurCapaian: "Menjalin hubungan persahabatan yang sehat antar teman sebaya",
     materiLayanan: "Beradaptasi di Sekolah Baru",
+    aspekPerkembangan: "Landasan Perilaku Etis",
+    tataranInternalisasi: "Menjalin hubungan sosial yang sehat",
+    targetGrade: "VII",
     isActive: true,
   },
   {
@@ -274,6 +283,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya pernah mengalami atau menyaksikan perundungan (bullying) di kelas.",
     alurCapaian: "Menunjukkan sikap empati dan anti-perundungan di sekolah",
     materiLayanan: "Stop Bullying & Pertemanan Sehat",
+    aspekPerkembangan: "Kematangan Hubungan dengan Teman Sebaya",
+    tataranInternalisasi: "Menunjukkan sikap empati dan anti-perundungan",
+    targetGrade: "VII",
     isActive: true,
   },
   {
@@ -283,6 +295,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya belum memiliki jadwal belajar yang teratur di rumah.",
     alurCapaian: "Mengelola waktu dan kebiasaan belajar mandiri secara teratur",
     materiLayanan: "Manajemen Waktu & Jadwal Belajar",
+    aspekPerkembangan: "Kesadaran Tanggungjawab",
+    tataranInternalisasi: "Mengelola waktu belajar secara teratur",
+    targetGrade: "VII",
     isActive: true,
   },
   {
@@ -292,6 +307,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya sering menunda mengerjakan tugas sekolah hingga mendekati batas waktu.",
     alurCapaian: "Menumbuhkan tanggung jawab akademik tanpa menunda tugas",
     materiLayanan: "Mengatasi Prokrastinasi Belajar",
+    aspekPerkembangan: "Kematangan Intelektual",
+    tataranInternalisasi: "Menumbuhkan tanggung jawab akademik",
+    targetGrade: "VII",
     isActive: true,
   },
   {
@@ -301,6 +319,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya belum mengetahui bakat dan minat utama yang saya miliki.",
     alurCapaian: "Mengidentifikasi potensi minat dan bakat pribadi sejak SMP",
     materiLayanan: "Mengenal Minat & Bakat Diri",
+    aspekPerkembangan: "Pengembangan Pribadi",
+    tataranInternalisasi: "Mengidentifikasi potensi diri",
+    targetGrade: "VII",
     isActive: true,
   },
   {
@@ -310,6 +331,9 @@ export const MOCK_IMUPD_SMP_ITEMS: readonly ImuPdItem[] = [
     statementText: "Saya belum memiliki gambaran rencana melanjutkan ke SMA, SMK, atau MA.",
     alurCapaian: "Mengenal ragam jalur pendidikan lanjutan setelah lulus SMP",
     materiLayanan: "Eksplorasi Pilihan SMA/SMK/MA",
+    aspekPerkembangan: "Wawasan Kesiapan Karir",
+    tataranInternalisasi: "Mengenal jalur pendidikan lanjutan",
+    targetGrade: "VII",
     isActive: true,
   },
 ];

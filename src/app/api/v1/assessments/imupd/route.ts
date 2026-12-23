@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { BkDomainSchema, ImuPdSubmitSchema } from "@/contracts";
+import { AssessmentTargetGradeSchema, BkDomainSchema, ImuPdSubmitSchema } from "@/contracts";
 import {
   requireGuruSession,
   requireSiswaOrGuruSession,
@@ -30,6 +30,9 @@ const ItemUpsertSchema = z.object({
   statementText: z.string().trim().min(5).max(500),
   alurCapaian: z.string().trim().max(400),
   materiLayanan: z.string().trim().max(200),
+  aspekPerkembangan: z.string().trim().max(150).optional().default(""),
+  tataranInternalisasi: z.string().trim().max(500).optional().default(""),
+  targetGrade: AssessmentTargetGradeSchema.optional().default("VII"),
   isActive: z.boolean().default(true),
 });
 
@@ -40,10 +43,15 @@ export async function GET(request: NextRequest) {
 
     const dataset = await getImuPdDataset();
 
-    // Siswa hanya menerima daftar item angket tanpa membuka data/curhat teman sekelas
+    // Siswa hanya menerima daftar item angket sesuai tingkat kelasnya (VII / VIII / IX) tanpa membuka data teman
     if (auth.actor === "siswa") {
+      const g = auth.siswaSession.gradeLevel;
+      const gradeItems = dataset.itemsByGrade?.[g] ?? dataset.items;
+      const gradeInstrumentId = dataset.activeInstrumentIds?.[g];
       return apiSuccess({
-        items: dataset.items,
+        items: gradeItems,
+        instrumentId: gradeInstrumentId,
+        targetGrade: g,
         responses: [],
         classProfiles: [],
       });

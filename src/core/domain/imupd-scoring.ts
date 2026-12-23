@@ -1,4 +1,5 @@
 import type {
+  AspectScoreSummary,
   BkDomain,
   DomainScoreSummary,
   ImuPdAnalysisResult,
@@ -102,4 +103,33 @@ export function calculateImuPdProfile(
     urgencyLabel: urgency.urgencyLabel,
     recommendedService: urgency.recommendedService,
   };
+}
+
+// Menghitung ringkasan skor per 10 Aspek / Tugas Perkembangan Fase D
+// Mendukung baik jawaban Ya/Tidak (Ya=4, Tidak=1) maupun Likert 1–4 (>= 3 dihitung aktif)
+export function calculateAspectScores(
+  items: readonly ImuPdItem[],
+  answers: Readonly<Record<string, LikertScore>>
+): AspectScoreSummary[] {
+  const activeItems = items.filter((item) => item.isActive);
+  const grouped = new Map<string, { flagged: number[]; total: number }>();
+
+  for (const item of activeItems) {
+    const aspect = item.aspekPerkembangan?.trim() || "Umum";
+    const entry = grouped.get(aspect) ?? { flagged: [], total: 0 };
+    entry.total += 1;
+    const score = answers[String(item.itemNumber)];
+    if (score !== undefined && score >= 3) {
+      entry.flagged.push(item.itemNumber);
+    }
+    grouped.set(aspect, entry);
+  }
+
+  return Array.from(grouped.entries()).map(([aspect, data]) => ({
+    aspect,
+    flaggedItemNumbers: data.flagged,
+    totalItemsInAspect: data.total,
+    percentage:
+      data.total > 0 ? Math.round((data.flagged.length / data.total) * 100) : 0,
+  }));
 }

@@ -6,26 +6,34 @@ import type { BkDomain, ClassNeedProfile, ImuPdItem } from "@/contracts";
 import { cachedFetchJson } from "@/core/offline/client-cache";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import { SKKPD_TEN_ASPECTS, type TargetGrade } from "@/core/domain/skkpd-curriculum";
 import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/screen-states";
 import { useToast } from "@/components/ui/toast-provider";
 
-// Halaman Agregasi Profil Kebutuhan Kelas, Pratinjau Cetak PDF/Word, & Editor Bank Soal IMU-PD
+// Halaman Agregasi Profil Kebutuhan Kelas & Bank Soal 10 Tugas Perkembangan (VII / VIII / IX)
 export default function GuruProfilKelasPage() {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [classProfiles, setClassProfiles] = useState<ClassNeedProfile[]>([]);
-  const [items, setItems] = useState<ImuPdItem[]>([]);
+  const [itemsByGrade, setItemsByGrade] = useState<Record<TargetGrade, ImuPdItem[]>>({
+    VII: [],
+    VIII: [],
+    IX: [],
+  });
   const [schoolBundle, setSchoolBundle] = useState<SchoolSettingsBundle | null>(null);
-  const [gradeFilter, setGradeFilter] = useState<"ALL" | "VII" | "VIII" | "IX">("ALL");
+  const [gradeFilter, setGradeFilter] = useState<"ALL" | TargetGrade>("ALL");
+  const [bankGrade, setBankGrade] = useState<TargetGrade>("VII");
   const [savingItem, setSavingItem] = useState(false);
 
-  const [newNumber, setNewNumber] = useState(9);
+  const [newNumber, setNewNumber] = useState(31);
   const [newDomain, setNewDomain] = useState<BkDomain>("pribadi");
+  const [newAspect, setNewAspect] = useState(SKKPD_TEN_ASPECTS[0].aspek);
   const [newStatement, setNewStatement] = useState("");
-  const [newAlur, setNewAlur] = useState("");
+  const [newAlur, setNewAlur] = useState(SKKPD_TEN_ASPECTS[0].alurCapaian);
+  const [newTataran, setNewTataran] = useState("");
   const [newMateri, setNewMateri] = useState("");
 
   const loadData = useCallback(async () => {
@@ -43,19 +51,30 @@ export default function GuruProfilKelasPage() {
         throw new Error("Gagal memuat profil kelas & bank soal.");
       }
       setClassProfiles(json.data.classProfiles);
-      setItems(json.data.items);
+      const byG: Record<TargetGrade, ImuPdItem[]> = json.data.itemsByGrade ?? {
+        VII: json.data.items,
+        VIII: json.data.items,
+        IX: json.data.items,
+      };
+      setItemsByGrade(byG);
       setSchoolBundle(schJson.data);
-      setNewNumber(json.data.items.length + 1);
+      setNewNumber((byG[bankGrade]?.length ?? 0) + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat data.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [bankGrade]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  function handleSelectAspect(aspekName: string) {
+    setNewAspect(aspekName);
+    const meta = SKKPD_TEN_ASPECTS.find((a) => a.aspek === aspekName);
+    if (meta) setNewAlur(meta.alurCapaian);
+  }
 
   async function handleAddItem(e: React.FormEvent) {
     e.preventDefault();
@@ -67,7 +86,10 @@ export default function GuruProfilKelasPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           itemNumber: newNumber,
+          targetGrade: bankGrade,
           domain: newDomain,
+          aspekPerkembangan: newAspect,
+          tataranInternalisasi: newTataran.trim() || newAlur.trim(),
           statementText: newStatement.trim(),
           alurCapaian: newAlur.trim() || "Capaian layanan sesuai kebutuhan peserta didik",
           materiLayanan: newMateri.trim(),
@@ -76,10 +98,12 @@ export default function GuruProfilKelasPage() {
       });
       if (res.ok) {
         setNewStatement("");
-        setNewAlur("");
+        setNewTataran("");
         setNewMateri("");
-        toast.success("Butir soal baru ditambahkan ke bank soal IMU-PD.");
+        toast.success(`Butir soal Kelas ${bankGrade} berhasil disimpan ke bank soal.`);
         await loadData();
+      } else {
+        toast.error("Gagal menyimpan butir soal.");
       }
     } finally {
       setSavingItem(false);
@@ -99,24 +123,22 @@ export default function GuruProfilKelasPage() {
   const docMeta = buildDocumentMeta(schoolBundle);
   const filteredClasses = classProfiles.filter((cp) => {
     if (gradeFilter === "ALL") return true;
-    const n = cp.className.toUpperCase();
-    if (gradeFilter === "VII") return n.startsWith("7") || n.startsWith("VII");
-    if (gradeFilter === "VIII") return n.startsWith("8") || n.startsWith("VIII");
-    return n.startsWith("9") || n.startsWith("IX");
+    return cp.gradeLevel === gradeFilter;
   });
+  const activeBankItems = itemsByGrade[bankGrade] ?? [];
 
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Profil Kelas & Bank Soal IMU-PD"
-        description="Agregasi otomatis kebutuhan per rombongan belajar kelas VII–IX, cetak laporan profil kelas, dan atur butir angket."
-        badge={`${classProfiles.length} Kelas`}
+        title="Profil Kelas & Bank Soal 10 Tugas Perkembangan"
+        description="Agregasi otomatis kebutuhan per rombongan belajar kelas VII–IX beserta bank soal 90 butir resmi (30 VII, 30 VIII, 30 IX) yang mengalir ke Program Tahunan & Modul 1 Tahun."
+        badge={`${classProfiles.length} Kelas • 90 Butir`}
         guide={{
           title: "Panduan Profil Kelas & Bank Soal",
           steps: [
-            "Filter jenjang VII, VIII, atau IX untuk melihat persentase masalah dan topik layanan prioritas tiap rombel.",
-            "Gunakan Pratinjau Cetak di bagian bawah untuk mengunduh Laporan Profil Kelas dalam format PDF atau Word.",
-            "Tambahkan butir pernyataan baru sesuai kondisi sekolah melalui formulir Bank Soal IMU-PD.",
+            "Filter jenjang VII, VIII, atau IX untuk melihat persentase kebutuhan 4 bidang dan topik layanan prioritas tiap rombel.",
+            "Gunakan tab Kelas VII / VIII / IX di bagian Bank Soal untuk meninjau atau menambah butir pernyataan per 10 Aspek Perkembangan.",
+            "Cetak Laporan Profil Kelas dalam format PDF atau Word (.docx) melalui kotak Pratinjau.",
           ],
         }}
       />
@@ -146,7 +168,7 @@ export default function GuruProfilKelasPage() {
       </div>
 
       {/* Ringkasan Per Kelas */}
-      <section className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {filteredClasses.map((cp) => (
           <article
             key={cp.classId}
@@ -158,35 +180,32 @@ export default function GuruProfilKelasPage() {
                 {cp.respondentCount}/{cp.totalStudents} Siswa
               </span>
             </div>
-            <div className="mt-4 space-y-2.5 text-sm">
+
+            <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
               {(["pribadi", "sosial", "belajar", "karir"] as const).map((d) => (
-                <div key={d}>
-                  <div className="mb-1 flex items-center justify-between text-xs">
-                    <span className="capitalize font-medium text-[var(--text-secondary)]">
-                      Bidang {d}
-                    </span>
-                    <span className="font-bold tabular-nums">
-                      {cp.averagePercentageByDomain[d]}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className="h-full rounded-full bg-[var(--brand-primary)]"
-                      style={{ width: `${cp.averagePercentageByDomain[d]}%` }}
-                    />
-                  </div>
+                <div
+                  key={d}
+                  className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5"
+                >
+                  <span className="capitalize text-slate-600">{d}</span>
+                  <span className="font-bold tabular-nums text-slate-900">
+                    {cp.averagePercentageByDomain[d] ?? 0}%
+                  </span>
                 </div>
               ))}
             </div>
-            <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
-              <div className="text-xs font-bold uppercase text-[var(--text-secondary)]">
-                Topik Prioritas
-              </div>
-              <ul className="mt-2 space-y-1.5 text-sm">
-                {cp.topPriorityTopics.slice(0, 3).map((t) => (
-                  <li key={t.itemNumber} className="flex justify-between gap-2">
-                    <span className="truncate">{t.materiLayanan}</span>
-                    <span className="font-semibold tabular-nums">{t.affectedPercentage}%</span>
+
+            <div className="mt-4 border-t border-slate-100 pt-3">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Topik Prioritas Teratas
+              </p>
+              <ul className="mt-1.5 space-y-1 text-xs text-slate-700">
+                {cp.topPriorityTopics.slice(0, 3).map((tp) => (
+                  <li key={tp.itemNumber} className="flex items-center justify-between gap-2">
+                    <span className="truncate">{tp.materiLayanan}</span>
+                    <span className="shrink-0 font-bold tabular-nums text-[var(--brand-primary)]">
+                      {tp.affectedPercentage}%
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -195,16 +214,15 @@ export default function GuruProfilKelasPage() {
         ))}
       </section>
 
-      {/* Pratinjau Cetak Laporan Profil Kebutuhan Kelas */}
       <PaperPreview
-        title="LAPORAN PROFIL KEBUTUHAN PESERTA DIDIK PER KELAS (IMU-PD)"
-        subtitle={`TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear} — SEMESTER ${schoolBundle.netriSchool.activeSemester}`}
+        title="LAPORAN PROFIL KEBUTUHAN PESERTA DIDIK PER KELAS"
+        subtitle={`Tahun Ajaran ${schoolBundle.netriSchool.activeAcademicYear} (${schoolBundle.netriSchool.activeSemester})`}
         kop={docMeta.kop}
         signature={docMeta.signature}
-        initialPaperSize={docMeta.printSettings.paperSize}
+        initialPaperSize={schoolBundle.schoolProfile.printSettings.paperSize}
         onExportDocx={async (paperSize, cityAndDate, orientation) => {
           await exportDocumentToDocx({
-            filename: `Profil_Kebutuhan_Kelas_${gradeFilter}`,
+            filename: `Laporan_Profil_Kelas_BK_${gradeFilter}`,
             paperSize,
             orientation,
             kop: {
@@ -216,25 +234,11 @@ export default function GuruProfilKelasPage() {
               agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
               schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
             },
-            documentTitle: "LAPORAN PROFIL KEBUTUHAN KELAS (IMU-PD)",
-            documentSubtitle: `TAHUN AJARAN ${schoolBundle.netriSchool.activeAcademicYear}`,
+            documentTitle: "LAPORAN PROFIL KEBUTUHAN PESERTA DIDIK PER KELAS",
             blocks: [
               {
-                type: "paragraph",
-                heading: "Ringkasan Pemetaan Kelas",
-                body: `Rekap kebutuhan kelas mencakup ${filteredClasses.length} rombongan belajar hasil pengolahan Instrumen Masalah Umum Peserta Didik (IMU-PD).`,
-              },
-              {
                 type: "table",
-                headers: [
-                  "Kelas",
-                  "Responden",
-                  "Pribadi (%)",
-                  "Sosial (%)",
-                  "Belajar (%)",
-                  "Karir (%)",
-                  "Topik Prioritas Utama",
-                ],
+                headers: ["Kelas", "Responden", "Pribadi", "Sosial", "Belajar", "Karir", "Topik Prioritas Utama"],
                 rows: filteredClasses.map((cp) => [
                   cp.className,
                   `${cp.respondentCount}/${cp.totalStudents}`,
@@ -244,7 +248,6 @@ export default function GuruProfilKelasPage() {
                   `${cp.averagePercentageByDomain.karir}%`,
                   cp.topPriorityTopics[0]?.materiLayanan ?? "-",
                 ]),
-                keepTogether: false,
               },
             ],
             signature: {
@@ -285,16 +288,42 @@ export default function GuruProfilKelasPage() {
         </table>
       </PaperPreview>
 
-      {/* Form Tambah Butir Soal IMU-PD */}
+      {/* Bank Soal 10 Tugas Perkembangan per Tingkat VII / VIII / IX */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-        <h2 className="flex items-center gap-2 text-base font-bold">
-          <Plus className="h-4 w-4 text-[var(--brand-primary)]" />
-          Tambah Butir Soal IMU-PD SMP
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold">
+              <Plus className="h-4 w-4 text-[var(--brand-primary)]" />
+              Bank Soal 10 Tugas Perkembangan (SKKPD Fase D)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Pilih tingkat kelas untuk meninjau atau menambah/memperbarui butir angket (nomor yang sama akan memperbarui butir lama).
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {(["VII", "VIII", "IX"] as const).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => {
+                  setBankGrade(g);
+                  setNewNumber((itemsByGrade[g]?.length ?? 0) + 1);
+                }}
+                className={`min-h-[38px] rounded-xl border px-3.5 text-xs font-bold ${
+                  bankGrade === g
+                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                Kelas {g} ({itemsByGrade[g]?.length ?? 0})
+              </button>
+            ))}
+          </div>
+        </div>
 
         <form onSubmit={handleAddItem} className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Nomor Item</span>
+            <span className="font-medium">Nomor Item (Kelas {bankGrade})</span>
             <input
               type="number"
               min={1}
@@ -317,6 +346,20 @@ export default function GuruProfilKelasPage() {
             </select>
           </label>
           <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
+            <span className="font-medium">Aspek Perkembangan (10 Tugas Fase D)</span>
+            <select
+              value={newAspect}
+              onChange={(e) => handleSelectAspect(e.target.value)}
+              className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
+            >
+              {SKKPD_TEN_ASPECTS.map((a) => (
+                <option key={a.number} value={a.aspek}>
+                  {a.number}. {a.aspek}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
             <span className="font-medium">Pernyataan Angket Siswa*</span>
             <input
               type="text"
@@ -328,7 +371,7 @@ export default function GuruProfilKelasPage() {
             />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Materi Layanan RPL*</span>
+            <span className="font-medium">Materi Layanan (RPL / Modul)*</span>
             <input
               type="text"
               required
@@ -339,12 +382,12 @@ export default function GuruProfilKelasPage() {
             />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Alur Capaian Layanan (ACL)</span>
+            <span className="font-medium">Tataran Internalisasi Tujuan</span>
             <input
               type="text"
-              placeholder="Contoh: Peserta didik mampu mengatur jadwal belajar"
-              value={newAlur}
-              onChange={(e) => setNewAlur(e.target.value)}
+              placeholder="Menyesuaikan jenjang (Pengenalan/Akomodasi/Tindakan)"
+              value={newTataran}
+              onChange={(e) => setNewTataran(e.target.value)}
               className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-sm"
             />
           </label>
@@ -355,7 +398,7 @@ export default function GuruProfilKelasPage() {
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-5 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
             >
               <Save className="h-4 w-4" />
-              {savingItem ? "Menyimpan..." : "Simpan Butir Soal"}
+              {savingItem ? "Menyimpan..." : `Simpan Butir Kelas ${bankGrade}`}
             </button>
           </div>
         </form>
@@ -365,18 +408,20 @@ export default function GuruProfilKelasPage() {
             <thead>
               <tr className="border-b border-[var(--border-subtle)] text-xs uppercase text-[var(--text-secondary)]">
                 <th className="py-2.5 pr-3">No</th>
+                <th className="py-2.5 pr-3">Aspek Perkembangan</th>
                 <th className="py-2.5 pr-3">Bidang</th>
-                <th className="py-2.5 pr-3">Pernyataan</th>
-                <th className="py-2.5">Materi Layanan (RPL)</th>
+                <th className="py-2.5 pr-3">Pernyataan Angket</th>
+                <th className="py-2.5">Materi Layanan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
-              {items.map((it) => (
+              {activeBankItems.map((it) => (
                 <tr key={it.id}>
-                  <td className="py-3 pr-3 font-semibold tabular-nums">{it.itemNumber}</td>
-                  <td className="py-3 pr-3 capitalize">{it.domain}</td>
-                  <td className="py-3 pr-3">{it.statementText}</td>
-                  <td className="py-3 font-medium text-[var(--brand-primary)]">
+                  <td className="py-2.5 pr-3 font-semibold tabular-nums">{it.itemNumber}</td>
+                  <td className="py-2.5 pr-3 text-xs text-slate-600">{it.aspekPerkembangan || "-"}</td>
+                  <td className="py-2.5 pr-3 capitalize">{it.domain}</td>
+                  <td className="py-2.5 pr-3">{it.statementText}</td>
+                  <td className="py-2.5 font-medium text-[var(--brand-primary)]">
                     {it.materiLayanan}
                   </td>
                 </tr>

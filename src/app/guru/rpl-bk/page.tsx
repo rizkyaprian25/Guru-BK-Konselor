@@ -1,8 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { BookOpenCheck, Check, Copy, Plus, Save, Sparkles } from "lucide-react";
-import type { NetriClass, PaperSize, RplApproach, RplDocument } from "@/contracts";
+import { BookOpenCheck, Check, Copy, NotebookPen, Plus, Save, Sparkles } from "lucide-react";
+import type {
+  ImuPdItem,
+  NetriClass,
+  PaperSize,
+  ProgramBkDocument,
+  RplApproach,
+  RplDocument,
+} from "@/contracts";
+import {
+  buildProgramAnalytics,
+  buildYearlyModuleRoadmap,
+  type AnalyticsResponseInput,
+  type YearlyModuleItem,
+} from "@/core/domain/program-generator";
+import {
+  buildModuleTeachingPackage,
+  type ModuleTeachingPackage,
+  type TargetGrade,
+} from "@/core/domain/skkpd-curriculum";
 import { cachedFetchJson, invalidateClientCache } from "@/core/offline/client-cache";
 import {
   buildDocumentMeta,
@@ -157,12 +175,27 @@ export default function RplBkPage() {
   const [saving, setSaving] = useState(false);
   const [copiedEval, setCopiedEval] = useState(false);
 
+  // State Paket Modul 1 Tahun ke Depan (otomatis dari jawaban angket siswa)
+  const [programBk, setProgramBk] = useState<ProgramBkDocument | null>(null);
+  const [itemsByGrade, setItemsByGrade] = useState<Record<TargetGrade, ImuPdItem[]>>({
+    VII: [],
+    VIII: [],
+    IX: [],
+  });
+  const [responses, setResponses] = useState<AnalyticsResponseInput[]>([]);
+  const [completedKeys, setCompletedKeys] = useState<string[]>([]);
+  const [moduleClassId, setModuleClassId] = useState("");
+  const [activePackage, setActivePackage] = useState<ModuleTeachingPackage | null>(null);
+  const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
+  const [loggingJournal, setLoggingJournal] = useState(false);
+
   async function loadData() {
     setLoading(true);
     setError(null);
     try {
-      const [progRes, ovJson, schoolJson] = await Promise.all([
+      const [progRes, imuRes, ovJson, schoolJson] = await Promise.all([
         fetch("/api/v1/program"),
+        fetch("/api/v1/assessments/imupd"),
         cachedFetchJson<{ success: boolean; data?: { classes?: NetriClass[] } }>(
           "/api/v1/netri/overview"
         ),
@@ -170,7 +203,7 @@ export default function RplBkPage() {
           "/api/v1/school"
         ),
       ]);
-      const progJson = await progRes.json();
+      const [progJson, imuJson] = await Promise.all([progRes.json(), imuRes.json()]);
 
       if (!progJson.success) {
         throw new Error(progJson.error?.message || "Gagal memuat dokumen RPL.");
@@ -182,8 +215,37 @@ export default function RplBkPage() {
         setFields(parseRplFields(loadedDocs[0]));
       }
 
+      const loadedProg: ProgramBkDocument | undefined = progJson.data.programBk;
+      if (loadedProg) {
+        setProgramBk(loadedProg);
+        const rawCompleted = loadedProg.customSections?.completedModuleKeys;
+        if (rawCompleted) {
+          try {
+            const parsed = JSON.parse(rawCompleted) as string[];
+            if (Array.isArray(parsed)) setCompletedKeys(parsed);
+          } catch {
+            // abaikan
+          }
+        }
+      }
+
+      if (imuJson.success && imuJson.data) {
+        setItemsByGrade(
+          imuJson.data.itemsByGrade ?? {
+            VII: imuJson.data.items ?? [],
+            VIII: imuJson.data.items ?? [],
+            IX: imuJson.data.items ?? [],
+          }
+        );
+        setResponses(imuJson.data.responses ?? []);
+      }
+
       if (ovJson.success && ovJson.data) {
-        setClasses(ovJson.data.classes ?? []);
+        const clsList = ovJson.data.classes ?? [];
+        setClasses(clsList);
+        if (clsList.length > 0 && !moduleClassId) {
+          setModuleClassId(clsList[0].id);
+        }
       }
 
       if (schoolJson.success && schoolJson.data) {
@@ -209,6 +271,103 @@ export default function RplBkPage() {
     }
     return map;
   }, [classes]);
+
+  const analytics = useMemo(
+    () => buildProgramAnalytics(itemsByGrade, responses, classes),
+    [itemsByGrade, responses, classes]
+  );
+
+  const selectedModuleClass = useMemo(
+    () => classes.find((c) => c.id === moduleClassId) ?? classes[0] ?? null,
+    [classes, moduleClassId]
+  );
+
+  const yearlyModules = useMemo(() => {
+    const grade: TargetGrade = (selectedModuleClass?.gradeLevel as TargetGrade) ?? "VII";
+    const classRank = selectedModuleClass
+      ? analytics.classTopicRankings.find((r) => r.classId === selectedModuleClass.id)
+      : undefined;
+    return buildYearlyModuleRoadmap(grade, classRank, itemsByGrade, completedKeys);
+  }, [selectedModuleClass, analytics.classTopicRankings, itemsByGrade, completedKeys]);
+
+  function handleApplyModule(mod: YearlyModuleItem) {
+    if (!activeDoc) return;
+    const approach = activeDoc.approach;
+    const pkg = buildModuleTeachingPackage(mod, approach);
+    const nextFields: RplStructuredFields = {
+      ...fields,
+      komponenLayanan: "Layanan Dasar (Bimbingan Klasikal)",
+      bidangLayanan: mod.domain.charAt(0).toUpperCase() + mod.domain.slice(1),
+      tujuanUmum: mod.alurCapaian || fields.tujuanUmum,
+      tujuanKhusus: mod.tataranInternalisasi || fields.tujuanKhusus,
+      tahapAwal: pkg.tahapAwal,
+      tahapInti: pkg.tahapInti,
+      tahapPenutup: pkg.tahapPenutup,
+      evaluasiProses: pkg.evaluasiProses,
+      evaluasiHasil: pkg.evaluasiHasil,
+    };
+    setFields(nextFields);
+    setActivePackage(pkg);
+    setSelectedModuleKey(mod.moduleKey);
+    updateActiveDoc({
+      netriClassId: selectedModuleClass?.id ?? activeDoc.netriClassId,
+      topicTitle: mod.materiLayanan,
+      alurCapaian: mod.alurCapaian,
+      contentHtml: serializeRplContentHtml(nextFields),
+    });
+    toast.success(`Modul "${mod.materiLayanan}" dimuat beserta Bahan Ajar & LKPD Refleksi!`);
+  }
+
+  async function handleCompleteAndLogJournal() {
+    if (!activeDoc || !selectedModuleClass) {
+      toast.error("Pilih kelas sasaran terlebih dahulu.");
+      return;
+    }
+    setLoggingJournal(true);
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const journalRes = await fetch("/api/v1/journals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serviceDate: todayIso,
+          semester: programBk?.semester === "GENAP" ? "Semester Genap" : "Semester Ganjil",
+          targetClassOrStudent: `Kelas ${selectedModuleClass.name} (Sekelas - ${selectedModuleClass.studentCount} Siswa)`,
+          serviceType: "Bimbingan Klasikal",
+          activitySummary: `Pelaksanaan modul layanan (${activeDoc.approach}): "${activeDoc.topicTitle}". ${fields.tahapInti.slice(0, 160)}`,
+          outcomeAndFollowup:
+            "Peserta didik mengikuti layanan dengan baik dan menyelesaikan LKPD refleksi diri.",
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      });
+      if (!journalRes.ok) {
+        throw new Error("Gagal mencatat jurnal harian otomatis.");
+      }
+
+      if (selectedModuleKey && programBk) {
+        const nextKeys = Array.from(new Set([...completedKeys, selectedModuleKey]));
+        setCompletedKeys(nextKeys);
+        await fetch("/api/v1/program", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            programBk: {
+              visionMissionHtml: programBk.visionMissionHtml,
+              needDescriptionHtml: programBk.needDescriptionHtml,
+              customSections: { completedModuleKeys: JSON.stringify(nextKeys) },
+            },
+          }),
+        });
+      }
+      toast.success(
+        `Modul "${activeDoc.topicTitle}" ditandai selesai & otomatis tercatat ke Jurnal Harian Kelas ${selectedModuleClass.name}!`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal mencatat ke jurnal.");
+    } finally {
+      setLoggingJournal(false);
+    }
+  }
 
   function handleSelectDoc(idx: number) {
     setActiveIndex(idx);
@@ -416,6 +575,76 @@ export default function RplBkPage() {
 
       {!loading && !error && activeDoc && (
         <div className="space-y-6">
+          {/* Paket Modul & Materi 1 Tahun ke Depan (Otomatis dari Angket 10 Tugas) */}
+          <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <Sparkles className="h-4 w-4 text-[var(--brand-primary)]" />
+                  Paket Modul &amp; Materi 1 Tahun ke Depan (Otomatis dari Jawaban Siswa)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Urutan modul menyesuaikan persentase kebutuhan tertinggi dari hasil angket kelas. Klik <strong>Pakai Modul</strong> untuk memuat RPL + Bahan Ajar + LKPD.
+                </p>
+              </div>
+              <select
+                value={moduleClassId}
+                onChange={(e) => setModuleClassId(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-blue-200 bg-white px-3 text-sm font-semibold text-slate-800"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Kelas {c.name} ({c.gradeLevel})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {yearlyModules.slice(0, 9).map((mod, idx) => (
+                <div
+                  key={mod.moduleKey}
+                  className={`flex flex-col justify-between rounded-xl border p-3 text-xs ${
+                    mod.isCompleted
+                      ? "border-emerald-200 bg-emerald-50/60"
+                      : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-[var(--brand-primary)]">
+                        #{idx + 1} • {mod.recommendedMonth} • {mod.domain.toUpperCase()}
+                      </span>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold tabular-nums text-slate-700">
+                        {mod.priorityPct}%
+                      </span>
+                    </div>
+                    <p className="mt-1 font-bold text-slate-900">{mod.materiLayanan}</p>
+                    <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500">
+                      {mod.aspekPerkembangan}
+                    </p>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        mod.isCompleted ? "text-emerald-700" : "text-slate-500"
+                      }`}
+                    >
+                      {mod.isCompleted ? "✓ Selesai" : "Belum dilaksanakan"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyModule(mod)}
+                      className="rounded-lg bg-[var(--brand-primary)] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[var(--brand-primary-hover)]"
+                    >
+                      Pakai Modul
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
           {/* Form Penyusunan RPL Lebar Penuh (Atas) */}
           <form
             onSubmit={handleSaveRpl}
@@ -664,7 +893,16 @@ export default function RplBkPage() {
                 </label>
               </div>
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCompleteAndLogJournal()}
+                disabled={loggingJournal}
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+              >
+                <NotebookPen className="h-4 w-4" />
+                {loggingJournal ? "Mencatat..." : "Tandai Selesai & Catat ke Jurnal"}
+              </button>
               <button
                 type="submit"
                 disabled={saving}
@@ -675,6 +913,34 @@ export default function RplBkPage() {
               </button>
             </div>
           </form>
+
+          {activePackage && (
+            <section className="rounded-2xl border border-[var(--border-subtle)] bg-white p-5 space-y-4">
+              <h3 className="text-base font-bold text-slate-900">
+                Lampiran Paket Siap Mengajar: Bahan Ajar &amp; LKPD Refleksi ({activeDoc.topicTitle})
+              </h3>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <p className="text-xs font-bold uppercase text-[var(--brand-primary)]">
+                    Uraian Ringkas Bahan Ajar
+                  </p>
+                  <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-slate-700">
+                    {activePackage.ringkasanMateri}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <p className="text-xs font-bold uppercase text-teal-800">
+                    LKPD Refleksi Peserta Didik
+                  </p>
+                  <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-700">
+                    {activePackage.lkpdQuestions.map((qText) => (
+                      <li key={qText}>{qText}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Pratinjau RPL Resmi Berstandar Kemendikbud (Bawah) */}
           <section id="pratinjau-rpl-bk" className="min-w-0">

@@ -16,6 +16,7 @@ import {
   FileBadge2,
   FileSpreadsheet,
   FolderKanban,
+  GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -81,6 +82,7 @@ const GURU_NAV_GROUPS: NavGroup[] = [
     groupLabel: "Instrumen & Evaluasi",
     items: [
       { label: "Minat Bakat & VAK", href: "/guru/instrumen", icon: Compass },
+      { label: "Pemetaan Kelas Baru", href: "/guru/pemetaan-kelas", icon: GraduationCap },
       { label: "Sosiometri & Sosiogram", href: "/guru/sosiometri", icon: Network },
       { label: "Penilaian Multi-Peran", href: "/guru/penilaian", icon: Award },
       { label: "Rapor BK & Buku Pribadi", href: "/guru/rapor-bk", icon: FileBadge2 },
