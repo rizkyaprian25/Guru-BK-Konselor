@@ -63,8 +63,8 @@ export default async function HomePage() {
             terhubung langsung dengan data kelas, siswa, dan kehadiran sekolah.
           </p>
 
-          {/* Dua Akses Utama: Kartu Putih Seimbang dengan Aksen Tegas */}
-          <div className="mt-8 grid gap-5 sm:grid-cols-2">
+          {/* Tiga Akses Utama: Panel Guru BK, Portal Siswa SMP & Tes Pemetaan Kelas VII */}
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
             <Link
               href="/guru"
               className="group flex flex-col justify-between rounded-2xl border border-blue-200 bg-white p-6 shadow-xs hover:-translate-y-0.5 hover:border-[var(--brand-primary)] hover:shadow-md"
@@ -111,6 +111,33 @@ export default async function HomePage() {
               </div>
               <span className="mt-6 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--brand-primary)] bg-white px-4 py-2.5 text-sm font-semibold text-[var(--brand-primary)] group-hover:bg-blue-50">
                 Buka Portal Siswa
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+              </span>
+            </Link>
+
+            <Link
+              href="/tes-pemetaan"
+              className="group flex flex-col justify-between rounded-2xl border border-teal-200 bg-teal-50/40 p-6 shadow-xs hover:-translate-y-0.5 hover:border-teal-600 hover:bg-white hover:shadow-md"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-100 text-teal-700">
+                    <ClipboardCheck className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                  <span className="rounded-full border border-teal-200 bg-white px-3 py-1 text-xs font-semibold text-teal-800">
+                    Calon Siswa Baru
+                  </span>
+                </div>
+                <h2 className="mt-4 text-xl font-bold text-slate-900">
+                  Tes Pemetaan Kelas VII
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                  Tes diagnostik Literasi Membaca, Numerik, dan Soal Cerita untuk pemetaan
+                  rombel siswa baru menggunakan Kode Akses PPDB.
+                </p>
+              </div>
+              <span className="mt-6 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-teal-600 bg-white px-4 py-2.5 text-sm font-semibold text-teal-700 group-hover:bg-teal-50">
+                Mulai Tes Pemetaan
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
               </span>
             </Link>
