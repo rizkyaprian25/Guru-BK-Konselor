@@ -329,6 +329,69 @@ export function buildProgramAnalytics(
     }
   }
 
+  // Lengkapi 3 komponen layanan lainnya sesuai Tabel 10 POP BK SMP
+  actionPlanRows.push(
+    {
+      bidang: "pribadi",
+      aspekPerkembangan: "Kematangan Emosi & Pengentasan Masalah",
+      tujuanLayanan:
+        "Peserta didik mampu mengenali akar permasalahan pribadi/emosi dan menyusun langkah pemecahan masalah mandiri.",
+      komponen: "Layanan Responsif",
+      strategi: "Konseling Individual",
+      kelas: "VII, VIII, IX",
+      materi: `Pengentasan Masalah Pribadi & Emosi (${layananResponsifCounts.konselingIndividu} siswa prioritas)`,
+      metode: "Konseling Individual (SFBC / CBT Ringkas)",
+      media: "Buku Pribadi Siswa & Lembar Kontrak Konseling",
+      evaluasi: "Proses dan Hasil",
+      priorityPct: layananResponsifCounts.konselingIndividu > 0 ? 100 : 0,
+    },
+    {
+      bidang: "sosial",
+      aspekPerkembangan: "Kematangan Hubungan dengan Teman Sebaya",
+      tujuanLayanan:
+        "Peserta didik mampu mencegah konflik/perundungan serta membangun komunikasi asertif bersama teman sebaya.",
+      komponen: "Layanan Responsif",
+      strategi: "Konseling Kelompok / Bimbingan Kelompok",
+      kelas: "VII, VIII, IX",
+      materi: `Penguatan Interaksi Teman Sebaya & Pencegahan Perundungan (${layananResponsifCounts.konselingKelompok + layananResponsifCounts.bimbinganKelompok} siswa)`,
+      metode: "Dinamika Kelompok & Role Play",
+      media: "Kartu Skenario Kasus & Peta Sosiogram",
+      evaluasi: "Proses dan Hasil",
+      priorityPct:
+        layananResponsifCounts.konselingKelompok + layananResponsifCounts.bimbinganKelompok > 0
+          ? 85
+          : 0,
+    },
+    {
+      bidang: "karir",
+      aspekPerkembangan: "Wawasan Kesiapan Karir",
+      tujuanLayanan:
+        "Peserta didik mampu mengenali potensi diri serta menentukan pilihan studi lanjutan (SMA/SMK/MA) yang sesuai.",
+      komponen: "Layanan Peminatan dan Perencanaan Individual",
+      strategi: "Asesmen Minat-Bakat & Konsultasi Individual",
+      kelas: "VII, VIII, IX",
+      materi: "Asesmen 4 Instrumen (RIASEC, VAK, MI, Kepribadian) & Arah Pilihan SLTA",
+      metode: "Asesmen Digital & Diskusi Peminatan",
+      media: "Portal Siswa, Profil Individu & Infografis SMA/SMK/MA",
+      evaluasi: "Proses dan Hasil",
+      priorityPct: 75,
+    },
+    {
+      bidang: "sosial",
+      aspekPerkembangan: "Lingkungan Sekolah Aman & Kolaboratif",
+      tujuanLayanan:
+        "Menciptakan iklim sekolah ramah anak melalui kolaborasi wali kelas, guru mata pelajaran, orang tua, dan pimpinan sekolah.",
+      komponen: "Dukungan Sistem",
+      strategi: "Kolaborasi & Manajemen Program",
+      kelas: "VII, VIII, IX",
+      materi: "Koordinasi Wali Kelas, Orang Tua, Evaluasi Layanan & Pelaporan Semesteran",
+      metode: "Rapat Koordinasi & Konsultasi",
+      media: "Rapor BK, Radar Absensi Netri & Rekap Evaluasi Multi-Peran",
+      evaluasi: "Proses dan Hasil",
+      priorityPct: 100,
+    }
+  );
+
   return {
     totalRespondents: responses.length,
     layananDasarSplit,
@@ -337,6 +400,95 @@ export function buildProgramAnalytics(
     classTopicRankings,
     actionPlanRows,
   };
+}
+
+export interface PopBkScheduleRow {
+  group: "PERSIAPAN" | "LAYANAN DASAR" | "RESPONSIF & PEMINATAN" | "DUKUNGAN SISTEM & EVALUASI";
+  gradeLevel: string;
+  aspect: string;
+  topic: string;
+  strategy: string;
+  monthSchedule: Record<string, string>;
+}
+
+// Menyusun daftar baris jadwal kegiatan tahunan lengkap sesuai Tabel 11 POP BK SMP
+// (Persiapan -> Pelaksanaan Layanan Dasar -> Responsif & Peminatan -> Dukungan Sistem & Evaluasi)
+export function buildPopBkYearlyScheduleRows(
+  protaEntries: readonly ProtaProsemEntry[],
+  semester: "GANJIL" | "GENAP"
+): PopBkScheduleRow[] {
+  const isGanjil = semester === "GANJIL";
+  const m1 = isGanjil ? "Jul" : "Jan";
+  const m2 = isGanjil ? "Ags" : "Feb";
+  const m3 = isGanjil ? "Sep" : "Mar";
+  const m4 = isGanjil ? "Okt" : "Apr";
+  const m5 = isGanjil ? "Nov" : "Mei";
+  const m6 = isGanjil ? "Des" : "Jun";
+
+  const persiapan: PopBkScheduleRow[] = [
+    {
+      group: "PERSIAPAN",
+      gradeLevel: "VII–IX",
+      aspect: "Asesmen Kebutuhan",
+      topic: isGanjil
+        ? "Pembagian Angket 10 Tugas Perkembangan (SKKPD) & Tes Pemetaan Kelas VII"
+        : "Tinjauan Ulang Kebutuhan Semester Genap & Evaluasi Progres Siswa",
+      strategy: "Asesmen Digital",
+      monthSchedule: { [m1]: "v" },
+    },
+    {
+      group: "PERSIAPAN",
+      gradeLevel: "VII–IX",
+      aspect: "Dukungan Pimpinan",
+      topic: "Konsultasi, Koordinasi Wali Kelas & Penyusunan Program/Action Plan BK",
+      strategy: "Rapat Koordinasi",
+      monthSchedule: { [m1]: "v" },
+    },
+  ];
+
+  const layananDasar: PopBkScheduleRow[] = protaEntries
+    .filter((e) => e.semester === semester)
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((e) => ({
+      group: "LAYANAN DASAR" as const,
+      gradeLevel: e.gradeLevel,
+      aspect: e.developmentalAspect,
+      topic: e.serviceTopic,
+      strategy: e.serviceType,
+      monthSchedule: e.monthSchedule,
+    }));
+
+  const responsifPeminatan: PopBkScheduleRow[] = [
+    {
+      group: "RESPONSIF & PEMINATAN",
+      gradeLevel: "VII–IX",
+      aspect: "Layanan Responsif",
+      topic: "Konseling Individual, Konseling Kelompok & Penanganan Radar Absensi",
+      strategy: "Konseling / Kunjungan Rumah",
+      monthSchedule: { [m1]: "v", [m2]: "v", [m3]: "v", [m4]: "v", [m5]: "v", [m6]: "v" },
+    },
+    {
+      group: "RESPONSIF & PEMINATAN",
+      gradeLevel: "VII–IX",
+      aspect: "Peminatan & Karir",
+      topic: "Tes Minat Bakat (RIASEC, VAK, MI, Kepribadian) & Sosiometri Kelas",
+      strategy: "Perencanaan Individual",
+      monthSchedule: isGanjil ? { [m2]: "v", [m3]: "v" } : { [m2]: "v", [m4]: "v" },
+    },
+  ];
+
+  const dukunganEvaluasi: PopBkScheduleRow[] = [
+    {
+      group: "DUKUNGAN SISTEM & EVALUASI",
+      gradeLevel: "VII–IX",
+      aspect: "Evaluasi & Pelaporan",
+      topic: "Angket Kepuasan Multi-Peran, Rekap Jurnal, Rapor BK & Laporan Semester",
+      strategy: "Evaluasi & Pelaporan",
+      monthSchedule: { [m5]: "v", [m6]: "v" },
+    },
+  ];
+
+  return [...persiapan, ...layananDasar, ...responsifPeminatan, ...dukunganEvaluasi];
 }
 
 // Menyusun otomatis entri Prota/Prosem 1 tahun (Ganjil Jul–Des & Genap Jan–Jun)

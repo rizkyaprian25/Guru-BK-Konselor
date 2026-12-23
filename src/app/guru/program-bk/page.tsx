@@ -16,10 +16,10 @@ import {
   type SchoolSettingsBundle,
 } from "@/core/documents/kop-helper";
 import {
-  exportDocumentToDocx,
   type DocxContentBlock,
   type PaperOrientation,
 } from "@/core/documents/docx-exporter";
+import { buildFullProgramTahunanDocxPayload } from "@/core/documents/official-builders";
 import {
   DEFAULT_BUDGET_ITEMS,
   DEFAULT_PROGRAM_NARRATIVES,
@@ -80,6 +80,13 @@ export default function ProgramBkPage() {
   const [kataPengantar, setKataPengantar] = useState(DEFAULT_PROGRAM_NARRATIVES.kataPengantar);
   const [rasional, setRasional] = useState(DEFAULT_PROGRAM_NARRATIVES.rasional);
   const [dasarHukum, setDasarHukum] = useState(DEFAULT_PROGRAM_NARRATIVES.dasarHukum);
+  const [komponenProgram, setKomponenProgram] = useState(DEFAULT_PROGRAM_NARRATIVES.komponenProgram);
+  const [bidangLayanan, setBidangLayanan] = useState(DEFAULT_PROGRAM_NARRATIVES.bidangLayanan);
+  const [rencanaKegiatanIntro, setRencanaKegiatanIntro] = useState(DEFAULT_PROGRAM_NARRATIVES.rencanaKegiatanIntro);
+  const [temaTopikIntro, setTemaTopikIntro] = useState(DEFAULT_PROGRAM_NARRATIVES.temaTopikIntro);
+  const [evaluasiText, setEvaluasiText] = useState(DEFAULT_PROGRAM_NARRATIVES.evaluasiPelaporanTindakLanjut);
+  const [approvalDay, setApprovalDay] = useState("Kamis");
+  const [approvalDateLabel, setApprovalDateLabel] = useState("");
   const [budgetItems, setBudgetItems] = useState<BudgetItemRow[]>([...DEFAULT_BUDGET_ITEMS]);
 
   const [netriSchool, setNetriSchool] = useState<NetriSchool | null>(null);
@@ -126,6 +133,13 @@ export default function ProgramBkPage() {
       if (cs.kataPengantar) setKataPengantar(cs.kataPengantar);
       if (cs.rasional) setRasional(cs.rasional);
       if (cs.dasarHukum) setDasarHukum(cs.dasarHukum);
+      if (cs.komponenProgram) setKomponenProgram(cs.komponenProgram);
+      if (cs.bidangLayanan) setBidangLayanan(cs.bidangLayanan);
+      if (cs.rencanaKegiatanIntro) setRencanaKegiatanIntro(cs.rencanaKegiatanIntro);
+      if (cs.temaTopikIntro) setTemaTopikIntro(cs.temaTopikIntro);
+      if (cs.evaluasiText) setEvaluasiText(cs.evaluasiText);
+      if (cs.approvalDay) setApprovalDay(cs.approvalDay);
+      setApprovalDateLabel(cs.approvalDateLabel || formatIndonesianDate(loadedDoc.updatedAt));
       if (cs.budgetItems) {
         try {
           const parsed = JSON.parse(cs.budgetItems) as BudgetItemRow[];
@@ -197,6 +211,13 @@ export default function ProgramBkPage() {
               kataPengantar,
               rasional,
               dasarHukum,
+              komponenProgram,
+              bidangLayanan,
+              rencanaKegiatanIntro,
+              temaTopikIntro,
+              evaluasiText,
+              approvalDay,
+              approvalDateLabel,
               budgetItems: JSON.stringify(budgetItems),
             },
           },
@@ -237,131 +258,27 @@ export default function ProgramBkPage() {
     orientation?: PaperOrientation
   ) {
     if (!doc || !schoolMeta) return;
+    const { exportDocumentToDocx } = await import("@/core/documents/docx-exporter");
+    const effectiveCityAndDate =
+      cityAndDate ||
+      `${schoolMeta.signature.cityName}, ${formatIndonesianDate(doc.updatedAt)}`;
 
-    const blocks: DocxContentBlock[] = [
-      {
-        type: "table",
-        headers: ["Identitas Satuan Pendidikan", "Keterangan Resmi"],
-        rows: [
-          ["Satuan Pendidikan", netriSchool?.name || "SMP Negeri 3 Cibungbulang"],
-          ["NPSN", netriSchool?.npsn || "20200602"],
-          ["Alamat Sekolah", netriSchool?.address || "Jalan Raya Cemplang - Cibatok KM. 04, Cibungbulang, Kab. Bogor"],
-          ["Tahun Pelajaran / Semester", `${doc.academicYear} (${doc.semester})`],
-          ["Kepala Sekolah", schoolMeta.signature.principalName],
-          ["Guru Bimbingan dan Konseling", schoolMeta.signature.counselorName],
-          ["Sasaran Layanan", `${totalStudents || 884} Peserta Didik (${classes.length || 22} Rombel Kelas VII–IX)`],
-          ["Total Responden Angket Aktif", `${analytics.totalRespondents} Peserta Didik`],
-        ],
-        keepTogether: true,
-        columnWidthsPct: [40, 60],
-      },
-      { type: "paragraph", heading: "KATA PENGANTAR", body: kataPengantar },
-      { type: "paragraph", heading: "A. RASIONAL", body: rasional },
-      { type: "paragraph", heading: "B. DASAR HUKUM", body: dasarHukum },
-      { type: "paragraph", heading: "C. VISI DAN MISI", body: visionText },
-      {
-        type: "table",
-        headers: ["No", "Aspek Perkembangan (Fase D)", "Alur Capaian Layanan BK"],
-        rows: SKKPD_TEN_ASPECTS.map((a) => [String(a.number), a.aspek, a.alurCapaian]),
-        columnWidthsPct: [8, 34, 58],
-      },
-      { type: "paragraph", heading: "E. DESKRIPSI KEBUTUHAN PESERTA DIDIK", body: needText },
-      {
-        type: "table",
-        headers: ["Kebutuhan Layanan Dasar", "Persentase Otomatis"],
-        rows: [
-          ["Layanan Bimbingan Kelas Besar", `${analytics.layananDasarSplit.kelasBesarPct}%`],
-          ["Layanan Bimbingan Klasikal", `${analytics.layananDasarSplit.klasikalPct}%`],
-          ["Layanan melalui Media (Poster/Leaflet)", `${analytics.layananDasarSplit.mediaPct}%`],
-        ],
-        keepTogether: true,
-        columnWidthsPct: [65, 35],
-      },
-      {
-        type: "table",
-        headers: ["Kebutuhan Layanan Responsif & Perencanaan Individual", "Jumlah Peserta Didik"],
-        rows: [
-          ["Konseling Individu", String(analytics.layananResponsifCounts.konselingIndividu)],
-          ["Konseling Kelompok", String(analytics.layananResponsifCounts.konselingKelompok)],
-          ["Bimbingan Kelompok", String(analytics.layananResponsifCounts.bimbinganKelompok)],
-          ["Layanan Konsultasi", String(analytics.layananResponsifCounts.layananKonsultasi)],
-        ],
-        keepTogether: true,
-        columnWidthsPct: [70, 30],
-      },
-      {
-        type: "table",
-        headers: ["Tingkat", "Pribadi", "Sosial", "Belajar", "Karir"],
-        rows: (["VII", "VIII", "IX"] as const).map((g) => [
-          `Kelas ${g}`,
-          `${analytics.domainByGrade[g].pribadi}%`,
-          `${analytics.domainByGrade[g].sosial}%`,
-          `${analytics.domainByGrade[g].belajar}%`,
-          `${analytics.domainByGrade[g].karir}%`,
-        ]),
-        keepTogether: true,
-        columnWidthsPct: [20, 20, 20, 20, 20],
-      },
-    ];
-
-    for (const cls of classesWithResponses.slice(0, 6)) {
-      blocks.push({
-        type: "table",
-        headers: ["No", `F. Materi Layanan Kelas ${cls.className} (${cls.respondentCount} resp.)`, "Bidang", "Persentase"],
-        rows: cls.topics.slice(0, 15).map((tp, idx) => [
-          String(idx + 1),
-          tp.materiLayanan,
-          tp.domain.toUpperCase(),
-          `${tp.sharePercentage}%`,
-        ]),
-        columnWidthsPct: [8, 58, 16, 18],
-      });
-    }
-
-    if (analytics.actionPlanRows.length > 0) {
-      blocks.push({
-        type: "table",
-        headers: ["Bidang", "Kelas", "Materi Prioritas", "Strategi", "Metode", "Evaluasi"],
-        rows: analytics.actionPlanRows.slice(0, 18).map((r) => [
-          r.bidang.toUpperCase(),
-          r.kelas,
-          r.materi,
-          r.strategi,
-          r.metode,
-          r.evaluasi,
-        ]),
-        columnWidthsPct: [12, 8, 30, 20, 16, 14],
-      });
-    }
-
-    blocks.push({
-      type: "paragraph",
-      heading: "K. EVALUASI, PELAPORAN, DAN TINDAK LANJUT",
-      body: DEFAULT_PROGRAM_NARRATIVES.evaluasiPelaporanTindakLanjut,
-    });
-
-    blocks.push({
-      type: "table",
-      headers: ["No", "Nama Kebutuhan", "Spesifikasi", "Jumlah", "Harga Satuan", "Total Harga"],
-      rows: [
-        ...budgetItems.map((b, idx) => [
-          String(idx + 1),
-          b.name,
-          b.spec,
-          String(b.qty),
-          formatRupiah(b.unitPrice),
-          formatRupiah(b.qty * b.unitPrice),
-        ]),
-        ["", "TOTAL ANGGARAN", "", "", "", formatRupiah(totalBudget)],
-      ],
-      keepTogether: true,
-      columnWidthsPct: [6, 26, 24, 10, 16, 18],
-    });
-
-    await exportDocumentToDocx({
-      filename: `Program_Tahunan_BK_SMPN3_${doc.academicYear.replace("/", "-")}`,
+    const payload = buildFullProgramTahunanDocxPayload({
+      filename: `Program_Tahunan_BK_SMPN3_${doc.academicYear.replace("/", "-")}.docx`,
       paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
       orientation: orientation ?? "portrait",
+      academicYear: doc.academicYear,
+      semester: doc.semester,
+      schoolName: netriSchool?.name || "SMP Negeri 3 Cibungbulang",
+      npsn: netriSchool?.npsn || "20200602",
+      schoolAddress:
+        netriSchool?.address ||
+        "Jalan Raya Cemplang - Cibatok KM. 04, Cibungbulang, Kab. Bogor 16630",
+      districtCity: netriSchool?.districtCity || "Kabupaten Bogor",
+      totalStudents: totalStudents || 884,
+      classCount: classes.length || 22,
+      approvalDay: approvalDay.trim() || "Kamis",
+      approvalDateLabel: approvalDateLabel.trim() || formatIndonesianDate(doc.updatedAt),
       kop: {
         agencyLine1: schoolMeta.kop.agencyLine1,
         agencyLine2: schoolMeta.kop.agencyLine2,
@@ -371,18 +288,32 @@ export default function ProgramBkPage() {
         agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
         schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
       },
-      documentTitle: "PROGRAM PELAKSANAAN LAYANAN BIMBINGAN DAN KONSELING",
-      documentSubtitle: `Tahun Pelajaran ${doc.academicYear} • Semester ${doc.semester} (Template Resmi A–L)`,
-      blocks,
       signature: {
         ...schoolMeta.signature,
-        cityAndDate:
-          cityAndDate ||
-          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(doc.updatedAt)}`,
+        cityAndDate: effectiveCityAndDate,
       },
+      narratives: {
+        kataPengantar,
+        rasional,
+        dasarHukum,
+        visiMisi: visionText,
+        deskripsiKebutuhanIntro: needText,
+        komponenProgram,
+        bidangLayanan,
+        rencanaKegiatanIntro,
+        temaTopikIntro,
+        evaluasiPelaporanTindakLanjut: evaluasiText,
+      },
+      analytics,
+      itemsByGrade,
+      budgetItems,
     });
-    toast.success("Program Tahunan BK (.docx) lengkap Bagian A–L berhasil diunduh.");
+    await exportDocumentToDocx(payload);
+    toast.success(
+      "Program Tahunan BK (.docx) lengkap Cover, Pengesahan, Kata Pengantar & Bab A–L berhasil diunduh."
+    );
   }
+  void (null as unknown as DocxContentBlock);
 
   return (
     <div className="space-y-6">
@@ -486,6 +417,70 @@ export default function ProgramBkPage() {
                     value={needText}
                     onChange={(e) => setNeedText(e.target.value)}
                     required
+                    className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Hari Pengesahan (Lembar Pengesahan)</span>
+                  <input
+                    type="text"
+                    value={approvalDay}
+                    onChange={(e) => setApprovalDay(e.target.value)}
+                    className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">Tanggal Pengesahan (Lembar Pengesahan)</span>
+                  <input
+                    type="text"
+                    value={approvalDateLabel}
+                    onChange={(e) => setApprovalDateLabel(e.target.value)}
+                    placeholder="Contoh: 17 April 2026"
+                    className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">G. Komponen Program (Permendikbud 111/2014)</span>
+                  <textarea
+                    rows={5}
+                    value={komponenProgram}
+                    onChange={(e) => setKomponenProgram(e.target.value)}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">H. Bidang Layanan (Pribadi, Sosial, Belajar, Karier)</span>
+                  <textarea
+                    rows={5}
+                    value={bidangLayanan}
+                    onChange={(e) => setBidangLayanan(e.target.value)}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">I. Pengantar Action Plan (10 Komponen)</span>
+                  <textarea
+                    rows={4}
+                    value={rencanaKegiatanIntro}
+                    onChange={(e) => setRencanaKegiatanIntro(e.target.value)}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-semibold text-slate-700">J. Tema/Topik Layanan &amp; K. Evaluasi</span>
+                  <textarea
+                    rows={4}
+                    value={temaTopikIntro}
+                    onChange={(e) => setTemaTopikIntro(e.target.value)}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm lg:col-span-2">
+                  <span className="font-semibold text-slate-700">K. Rencana Evaluasi, Pelaporan &amp; Tindak Lanjut</span>
+                  <textarea
+                    rows={5}
+                    value={evaluasiText}
+                    onChange={(e) => setEvaluasiText(e.target.value)}
                     className="rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 p-3 text-sm leading-relaxed"
                   />
                 </label>
@@ -699,194 +694,359 @@ export default function ProgramBkPage() {
             </div>
           </form>
 
-          {/* Pratinjau Cetak Resmi Template A–L */}
+          {/* Pratinjau Cetak Resmi Buku Program Tahunan Lengkap (Cover + Pengesahan + Kata Pengantar + Bab A–L) */}
           <section id="pratinjau-program-bk" className="min-w-0">
             {schoolMeta && (
               <PaperPreview
-                title="PROGRAM PELAKSANAAN LAYANAN BIMBINGAN DAN KONSELING"
-                subtitle={`Tahun Pelajaran ${doc.academicYear} • Semester ${doc.semester} (Permendikbud No. 111/2014 & POP BK SMP)`}
+                title=""
+                hideKop
+                hideFooterSignature
                 kop={schoolMeta.kop}
                 signature={schoolMeta.signature}
                 initialPaperSize={schoolMeta.printSettings.paperSize}
                 onExportDocx={handleExportDocx}
               >
-                <div className="space-y-4 text-justify text-[11px] leading-relaxed">
-                  <section>
-                    <h4 className="font-bold uppercase text-slate-900">A. Rasional</h4>
-                    <p className="mt-1 whitespace-pre-line">{rasional}</p>
-                  </section>
+                <div className="space-y-5 text-justify text-[11px] leading-relaxed">
+                  {/* HALAMAN 1: COVER PAGE */}
+                  <div className="cover-page-sheet flex min-h-[540px] flex-col items-center justify-between py-6 text-center">
+                    <div className="space-y-1">
+                      <p className="text-[18px] font-bold uppercase tracking-wide">
+                        PROGRAM PELAKSANAAN
+                      </p>
+                      <p className="text-[16px] font-bold uppercase tracking-wide">
+                        LAYANAN BIMBINGAN DAN KONSELING
+                      </p>
+                      <p className="text-[14px] font-bold uppercase">
+                        TAHUN AJARAN {doc.academicYear}
+                      </p>
+                    </div>
+                    <img
+                      src={schoolMeta.kop.schoolLogoDataUri || "/logos/logo-smpn3-cibungbulang.webp"}
+                      alt="Logo Sekolah"
+                      className="my-6 h-28 w-28 object-contain"
+                    />
+                    <div className="space-y-1">
+                      <p className="text-[12px] font-bold uppercase">DISUSUN OLEH:</p>
+                      <p className="text-[13px] font-bold uppercase">
+                        {schoolMeta.signature.counselorName}
+                      </p>
+                      <p className="text-[12px] font-bold">
+                        {schoolMeta.signature.counselorIdLabel || "NIP"}. {schoolMeta.signature.counselorNip || "-"}
+                      </p>
+                    </div>
+                    <div className="mt-6 space-y-0.5 text-[12px] font-bold uppercase">
+                      <p>{netriSchool?.name || "SMP Negeri 3 Cibungbulang"}</p>
+                      <p className="text-[10.5px]">{netriSchool?.address || "Jalan Raya Cemplang - Cibatok KM. 04, Cibungbulang"}</p>
+                      <p>{netriSchool?.districtCity || "KABUPATEN BOGOR"}</p>
+                      <p>{doc.academicYear.split("/").pop()}</p>
+                    </div>
+                  </div>
 
-                  <section>
-                    <h4 className="font-bold uppercase text-slate-900">B. Dasar Hukum</h4>
-                    <p className="mt-1 whitespace-pre-line">{dasarHukum}</p>
-                  </section>
-
-                  <section>
-                    <h4 className="font-bold uppercase text-slate-900">C. Visi dan Misi</h4>
-                    <p className="mt-1 whitespace-pre-line">{visionText}</p>
-                  </section>
-
-                  <section>
-                    <h4 className="font-bold uppercase text-slate-900">
-                      D. Identifikasi Capaian Layanan BK (10 Aspek Fase D)
-                    </h4>
-                    <table className="compact-table mt-1 w-full border-collapse border border-black text-left">
-                      <thead>
-                        <tr>
-                          <th className="w-8 border border-black bg-slate-100 px-1.5 py-1">No</th>
-                          <th className="w-[34%] border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
-                          <th className="border border-black bg-slate-100 px-1.5 py-1">Alur Capaian Layanan BK</th>
-                        </tr>
-                      </thead>
+                  {/* HALAMAN 2: LEMBAR PENGESAHAN */}
+                  <div className="doc-page-break pt-6">
+                    <div className="screen-only-divider mb-4 border-t border-dashed border-slate-300 text-center text-[10px] text-slate-400">
+                      — Halaman 2: Lembar Pengesahan —
+                    </div>
+                    <h3 className="!text-center text-[15px] font-bold uppercase underline">
+                      LEMBAR PENGESAHAN
+                    </h3>
+                    <p className="mt-6 text-center text-[12px]">
+                      Program Bimbingan dan Konseling {netriSchool?.name || "SMP Negeri 3 Cibungbulang"} Tahun Pelajaran {doc.academicYear} (Semester {doc.semester}) ini telah disetujui dan disahkan pada :
+                    </p>
+                    <table className="mx-auto mt-5 !w-64 !border-0 text-[12px]">
                       <tbody>
-                        {SKKPD_TEN_ASPECTS.map((a) => (
-                          <tr key={a.number}>
-                            <td className="border border-black px-1.5 py-1 text-center">{a.number}</td>
-                            <td className="border border-black px-1.5 py-1 font-semibold">{a.aspek}</td>
-                            <td className="border border-black px-1.5 py-1">{a.alurCapaian}</td>
-                          </tr>
-                        ))}
+                        <tr>
+                          <td className="!border-0 !bg-transparent !py-1">Hari</td>
+                          <td className="!border-0 !bg-transparent !py-1">: {approvalDay}</td>
+                        </tr>
+                        <tr>
+                          <td className="!border-0 !bg-transparent !py-1">Tanggal</td>
+                          <td className="!border-0 !bg-transparent !py-1">
+                            : {approvalDateLabel || formatIndonesianDate(doc.updatedAt)}
+                          </td>
+                        </tr>
                       </tbody>
                     </table>
-                  </section>
-
-                  <section>
-                    <h4 className="font-bold uppercase text-slate-900">
-                      E. Deskripsi Kebutuhan (Otomatis dari {analytics.totalRespondents} Responden)
-                    </h4>
-                    <p className="mt-1 whitespace-pre-line">{needText}</p>
-                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      <table className="compact-table w-full border-collapse border border-black text-left">
-                        <thead>
-                          <tr>
-                            <th className="border border-black bg-slate-100 px-2 py-1">Layanan Dasar</th>
-                            <th className="border border-black bg-slate-100 px-2 py-1 text-right">Persentase</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <tr>
-                            <td className="border border-black px-2 py-1">Bimbingan Kelas Besar</td>
-                            <td className="border border-black px-2 py-1 text-right">{analytics.layananDasarSplit.kelasBesarPct}%</td>
-                          </tr>
-                          <tr>
-                            <td className="border border-black px-2 py-1">Bimbingan Klasikal</td>
-                            <td className="border border-black px-2 py-1 text-right">{analytics.layananDasarSplit.klasikalPct}%</td>
-                          </tr>
-                          <tr>
-                            <td className="border border-black px-2 py-1">Media (Poster/Leaflet)</td>
-                            <td className="border border-black px-2 py-1 text-right">{analytics.layananDasarSplit.mediaPct}%</td>
-                          </tr>
-                        </tbody>
-                      </table>
-
-                      <table className="compact-table w-full border-collapse border border-black text-left">
-                        <thead>
-                          <tr>
-                            <th className="border border-black bg-slate-100 px-2 py-1">Layanan Responsif</th>
-                            <th className="border border-black bg-slate-100 px-2 py-1 text-right">Jml Siswa</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <tr>
-                            <td className="border border-black px-2 py-1">Konseling Individu</td>
-                            <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.konselingIndividu}</td>
-                          </tr>
-                          <tr>
-                            <td className="border border-black px-2 py-1">Konseling Kelompok</td>
-                            <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.konselingKelompok}</td>
-                          </tr>
-                          <tr>
-                            <td className="border border-black px-2 py-1">Bimbingan Kelompok</td>
-                            <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.bimbinganKelompok}</td>
-                          </tr>
-                          <tr>
-                            <td className="border border-black px-2 py-1">Layanan Konsultasi</td>
-                            <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.layananKonsultasi}</td>
-                          </tr>
-                        </tbody>
-                      </table>
+                    <div className="mt-12 grid grid-cols-2 gap-8 text-[12px]">
+                      <div>
+                        <p>Mengetahui,</p>
+                        <p>{schoolMeta.signature.principalTitle}</p>
+                        <div className="h-16" />
+                        <p className="font-bold underline">{schoolMeta.signature.principalName}</p>
+                        <p>NIP. {schoolMeta.signature.principalNip || "-"}</p>
+                      </div>
+                      <div>
+                        <p>{schoolMeta.signature.cityName},</p>
+                        <p>{schoolMeta.signature.counselorTitle}</p>
+                        <div className="h-16" />
+                        <p className="font-bold underline">{schoolMeta.signature.counselorName}</p>
+                        <p>
+                          {schoolMeta.signature.counselorIdLabel || "NIP"}. {schoolMeta.signature.counselorNip || "-"}
+                        </p>
+                      </div>
                     </div>
-                  </section>
+                  </div>
 
-                  {classesWithResponses.length > 0 && (
+                  {/* HALAMAN 3: KATA PENGANTAR */}
+                  <div className="doc-page-break pt-6">
+                    <div className="screen-only-divider mb-4 border-t border-dashed border-slate-300 text-center text-[10px] text-slate-400">
+                      — Halaman 3: Kata Pengantar —
+                    </div>
+                    <h3 className="!text-center text-[15px] font-bold uppercase">KATA PENGANTAR</h3>
+                    <p className="mt-3 whitespace-pre-line">{kataPengantar}</p>
+                    <div className="mt-8 grid grid-cols-2">
+                      <div />
+                      <div className="text-[12px]">
+                        <p>
+                          {schoolMeta.signature.cityName}, {approvalDateLabel || formatIndonesianDate(doc.updatedAt)}
+                        </p>
+                        <p>Guru Bimbingan dan Konseling,</p>
+                        <div className="h-14" />
+                        <p className="font-bold underline">{schoolMeta.signature.counselorName}</p>
+                        <p>
+                          {schoolMeta.signature.counselorIdLabel || "NIP"}. {schoolMeta.signature.counselorNip || "-"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* HALAMAN 4+: PROGRAM TAHUNAN BAB A–L */}
+                  <div className="doc-page-break space-y-4 pt-6">
+                    <div className="screen-only-divider mb-4 border-t border-dashed border-slate-300 text-center text-[10px] text-slate-400">
+                      — Halaman 4+: Program Tahunan (Bab A s.d. L) —
+                    </div>
+                    <h3 className="!text-center text-[15px] font-bold uppercase">PROGRAM TAHUNAN</h3>
+
                     <section>
-                      <h4 className="font-bold uppercase text-slate-900">
-                        F. Ranking Materi Layanan Berdasarkan Jawaban Siswa
+                      <h4 className="font-bold text-slate-900">A. Rasional</h4>
+                      <p className="mt-1 whitespace-pre-line">{rasional}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">B. Dasar Hukum</h4>
+                      <p className="mt-1 whitespace-pre-line">{dasarHukum}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">C. Visi dan Misi</h4>
+                      <p className="mt-1 whitespace-pre-line">{visionText}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">
+                        D. Identifikasi Capaian Layanan Bimbingan dan Konseling
                       </h4>
-                      {classesWithResponses.slice(0, 4).map((cls) => (
-                        <div key={cls.classId} className="mt-2">
-                          <p className="font-semibold">
-                            Kelas {cls.className} ({cls.respondentCount} responden)
-                          </p>
-                          <table className="compact-table mt-1 w-full border-collapse border border-black text-left">
+                      <p className="mt-1 whitespace-pre-line">
+                        {DEFAULT_PROGRAM_NARRATIVES.identifikasiCapaianIntro}
+                      </p>
+                      <table className="compact-table mt-2 w-full border-collapse border border-black text-left">
+                        <thead>
+                          <tr>
+                            <th className="w-8 border border-black bg-slate-100 px-1.5 py-1">No</th>
+                            <th className="w-[34%] border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
+                            <th className="border border-black bg-slate-100 px-1.5 py-1">Alur Capaian Layanan BK</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {SKKPD_TEN_ASPECTS.map((a) => (
+                            <tr key={a.number}>
+                              <td className="border border-black px-1.5 py-1 text-center">{a.number}</td>
+                              <td className="border border-black px-1.5 py-1 font-semibold">{a.aspek}</td>
+                              <td className="border border-black px-1.5 py-1">{a.alurCapaian}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">
+                        E. Deskripsi Kebutuhan (Otomatis dari {analytics.totalRespondents} Responden)
+                      </h4>
+                      <p className="mt-1 whitespace-pre-line">{needText}</p>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <table className="compact-table w-full border-collapse border border-black text-left">
+                          <thead>
+                            <tr>
+                              <th className="border border-black bg-slate-100 px-2 py-1">Layanan Dasar</th>
+                              <th className="border border-black bg-slate-100 px-2 py-1 text-right">Persentase</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td className="border border-black px-2 py-1">Bimbingan Kelas Besar</td>
+                              <td className="border border-black px-2 py-1 text-right">{analytics.layananDasarSplit.kelasBesarPct.toFixed(2)}%</td>
+                            </tr>
+                            <tr>
+                              <td className="border border-black px-2 py-1">Bimbingan Klasikal</td>
+                              <td className="border border-black px-2 py-1 text-right">{analytics.layananDasarSplit.klasikalPct.toFixed(2)}%</td>
+                            </tr>
+                            <tr>
+                              <td className="border border-black px-2 py-1">Media (Poster/Leaflet)</td>
+                              <td className="border border-black px-2 py-1 text-right">{analytics.layananDasarSplit.mediaPct.toFixed(2)}%</td>
+                            </tr>
+                            <tr className="font-bold">
+                              <td className="border border-black px-2 py-1">Jumlah</td>
+                              <td className="border border-black px-2 py-1 text-right">100.00%</td>
+                            </tr>
+                          </tbody>
+                        </table>
+
+                        <table className="compact-table w-full border-collapse border border-black text-left">
+                          <thead>
+                            <tr>
+                              <th className="border border-black bg-slate-100 px-2 py-1">Layanan Responsif</th>
+                              <th className="border border-black bg-slate-100 px-2 py-1 text-right">Jml Siswa</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td className="border border-black px-2 py-1">Konseling Individu</td>
+                              <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.konselingIndividu}</td>
+                            </tr>
+                            <tr>
+                              <td className="border border-black px-2 py-1">Konseling Kelompok</td>
+                              <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.konselingKelompok}</td>
+                            </tr>
+                            <tr>
+                              <td className="border border-black px-2 py-1">Bimbingan Kelompok</td>
+                              <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.bimbinganKelompok}</td>
+                            </tr>
+                            <tr>
+                              <td className="border border-black px-2 py-1">Layanan Konsultasi</td>
+                              <td className="border border-black px-2 py-1 text-right">{analytics.layananResponsifCounts.layananKonsultasi}</td>
+                            </tr>
+                            <tr className="font-bold">
+                              <td className="border border-black px-2 py-1">Jumlah Keseluruhan</td>
+                              <td className="border border-black px-2 py-1 text-right">
+                                {analytics.layananResponsifCounts.konselingIndividu +
+                                  analytics.layananResponsifCounts.konselingKelompok +
+                                  analytics.layananResponsifCounts.bimbinganKelompok +
+                                  analytics.layananResponsifCounts.layananKonsultasi}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                        {(["VII", "VIII", "IX"] as const).map((g) => (
+                          <table key={g} className="compact-table w-full border-collapse border border-black text-left">
                             <thead>
                               <tr>
-                                <th className="w-8 border border-black bg-slate-100 px-1.5 py-0.5">No</th>
-                                <th className="border border-black bg-slate-100 px-1.5 py-0.5">Materi Layanan</th>
-                                <th className="w-20 border border-black bg-slate-100 px-1.5 py-0.5">Bidang</th>
-                                <th className="w-16 border border-black bg-slate-100 px-1.5 py-0.5 text-right">Porsi</th>
+                                <th colSpan={2} className="border border-black bg-slate-100 px-2 py-1">
+                                  Bidang Kelas {g}
+                                </th>
                               </tr>
                             </thead>
                             <tbody>
-                              {cls.topics.slice(0, 10).map((tp, idx) => (
-                                <tr key={tp.itemNumber}>
-                                  <td className="border border-black px-1.5 py-0.5 text-center">{idx + 1}</td>
-                                  <td className="border border-black px-1.5 py-0.5">{tp.materiLayanan}</td>
-                                  <td className="border border-black px-1.5 py-0.5 uppercase">{tp.domain}</td>
-                                  <td className="border border-black px-1.5 py-0.5 text-right">{tp.sharePercentage}%</td>
-                                </tr>
-                              ))}
+                              <tr><td className="border border-black px-2 py-0.5">Pribadi</td><td className="border border-black px-2 py-0.5 text-right">{analytics.domainByGrade[g].pribadi.toFixed(2)}%</td></tr>
+                              <tr><td className="border border-black px-2 py-0.5">Sosial</td><td className="border border-black px-2 py-0.5 text-right">{analytics.domainByGrade[g].sosial.toFixed(2)}%</td></tr>
+                              <tr><td className="border border-black px-2 py-0.5">Belajar</td><td className="border border-black px-2 py-0.5 text-right">{analytics.domainByGrade[g].belajar.toFixed(2)}%</td></tr>
+                              <tr><td className="border border-black px-2 py-0.5">Karir</td><td className="border border-black px-2 py-0.5 text-right">{analytics.domainByGrade[g].karir.toFixed(2)}%</td></tr>
                             </tbody>
                           </table>
-                        </div>
-                      ))}
-                    </section>
-                  )}
-
-                  <section>
-                    <h4 className="font-bold uppercase text-slate-900">
-                      K. Evaluasi, Pelaporan, dan Tindak Lanjut
-                    </h4>
-                    <p className="mt-1 whitespace-pre-line">
-                      {DEFAULT_PROGRAM_NARRATIVES.evaluasiPelaporanTindakLanjut}
-                    </p>
-                  </section>
-
-                  <section>
-                    <h4 className="font-bold uppercase text-slate-900">
-                      L. Anggaran Biaya Program BK
-                    </h4>
-                    <table className="compact-table mt-1 w-full border-collapse border border-black text-left">
-                      <thead>
-                        <tr>
-                          <th className="w-8 border border-black bg-slate-100 px-1.5 py-1">No</th>
-                          <th className="border border-black bg-slate-100 px-1.5 py-1">Nama Kebutuhan</th>
-                          <th className="w-14 border border-black bg-slate-100 px-1.5 py-1 text-center">Jml</th>
-                          <th className="w-24 border border-black bg-slate-100 px-1.5 py-1 text-right">Harga</th>
-                          <th className="w-24 border border-black bg-slate-100 px-1.5 py-1 text-right">Total</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {budgetItems.map((b, idx) => (
-                          <tr key={b.id}>
-                            <td className="border border-black px-1.5 py-1 text-center">{idx + 1}</td>
-                            <td className="border border-black px-1.5 py-1">{b.name}</td>
-                            <td className="border border-black px-1.5 py-1 text-center">{b.qty}</td>
-                            <td className="border border-black px-1.5 py-1 text-right">{formatRupiah(b.unitPrice)}</td>
-                            <td className="border border-black px-1.5 py-1 text-right">{formatRupiah(b.qty * b.unitPrice)}</td>
-                          </tr>
                         ))}
-                        <tr>
-                          <td colSpan={4} className="border border-black px-1.5 py-1 text-right font-bold">
-                            Total Anggaran
-                          </td>
-                          <td className="border border-black px-1.5 py-1 text-right font-bold">
-                            {formatRupiah(totalBudget)}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </section>
+                      </div>
+                    </section>
+
+                    {classesWithResponses.length > 0 && (
+                      <section className="doc-page-break pt-4">
+                        <h4 className="font-bold text-slate-900">
+                          F. Tujuan Layanan BK — Peringkat Lengkap 30 Materi per Kelas
+                        </h4>
+                        <p className="mt-1 whitespace-pre-line">{DEFAULT_PROGRAM_NARRATIVES.tujuanLayananIntro}</p>
+                        {classesWithResponses.map((cls) => (
+                          <div key={cls.classId} className="mt-3">
+                            <p className="font-semibold">
+                              Tingkatan Kelas {cls.gradeLevel} — Kelas {cls.className} ({cls.respondentCount} responden)
+                            </p>
+                            <table className="compact-table mt-1 w-full border-collapse border border-black text-left">
+                              <thead>
+                                <tr>
+                                  <th className="w-8 border border-black bg-slate-100 px-1.5 py-0.5">No</th>
+                                  <th className="border border-black bg-slate-100 px-1.5 py-0.5">Materi Layanan</th>
+                                  <th className="w-20 border border-black bg-slate-100 px-1.5 py-0.5 text-right">Persentase</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {cls.topics.map((tp, idx) => (
+                                  <tr key={tp.itemNumber}>
+                                    <td className="border border-black px-1.5 py-0.5 text-center">{idx + 1}</td>
+                                    <td className="border border-black px-1.5 py-0.5">{tp.materiLayanan}</td>
+                                    <td className="border border-black px-1.5 py-0.5 text-right">{tp.sharePercentage.toFixed(2)}%</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ))}
+                      </section>
+                    )}
+
+                    <section className="doc-page-break pt-4">
+                      <h4 className="font-bold text-slate-900">G. Komponen Program</h4>
+                      <p className="mt-1 whitespace-pre-line">{komponenProgram}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">H. Bidang Layanan</h4>
+                      <p className="mt-1 whitespace-pre-line">{bidangLayanan}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">I. Rencana Kegiatan (Action Plan) / Silabus</h4>
+                      <p className="mt-1 whitespace-pre-line">{rencanaKegiatanIntro}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">J. Tema/Topik Layanan Bimbingan dan Konseling</h4>
+                      <p className="mt-1 whitespace-pre-line">{temaTopikIntro}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">
+                        K. Rencana Evaluasi, Pelaporan dan Tindak Lanjut
+                      </h4>
+                      <p className="mt-1 whitespace-pre-line">{evaluasiText}</p>
+                    </section>
+
+                    <section>
+                      <h4 className="font-bold text-slate-900">
+                        L. Anggaran Biaya Program dan Pelayanan BK
+                      </h4>
+                      <p className="mt-1">{DEFAULT_PROGRAM_NARRATIVES.anggaranIntro}</p>
+                      <table className="compact-table mt-2 w-full border-collapse border border-black text-left">
+                        <thead>
+                          <tr>
+                            <th className="w-8 border border-black bg-slate-100 px-1.5 py-1">No</th>
+                            <th className="border border-black bg-slate-100 px-1.5 py-1">Nama Kebutuhan</th>
+                            <th className="w-14 border border-black bg-slate-100 px-1.5 py-1 text-center">Jml</th>
+                            <th className="w-24 border border-black bg-slate-100 px-1.5 py-1 text-right">Harga</th>
+                            <th className="w-24 border border-black bg-slate-100 px-1.5 py-1 text-right">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {budgetItems.map((b, idx) => (
+                            <tr key={b.id}>
+                              <td className="border border-black px-1.5 py-1 text-center">{idx + 1}</td>
+                              <td className="border border-black px-1.5 py-1">{b.name}</td>
+                              <td className="border border-black px-1.5 py-1 text-center">{b.qty}</td>
+                              <td className="border border-black px-1.5 py-1 text-right">{formatRupiah(b.unitPrice)}</td>
+                              <td className="border border-black px-1.5 py-1 text-right">{formatRupiah(b.qty * b.unitPrice)}</td>
+                            </tr>
+                          ))}
+                          <tr>
+                            <td colSpan={4} className="border border-black px-1.5 py-1 text-right font-bold">
+                              Total Anggaran
+                            </td>
+                            <td className="border border-black px-1.5 py-1 text-right font-bold">
+                              {formatRupiah(totalBudget)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </section>
+                  </div>
                 </div>
               </PaperPreview>
             )}

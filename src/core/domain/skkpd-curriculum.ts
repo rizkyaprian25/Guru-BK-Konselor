@@ -221,12 +221,16 @@ export const SKKPD_ITEMS_BY_GRADE: Record<TargetGrade, readonly SkkpdTopicSeed[]
 
 export interface ModuleTeachingPackage {
   ringkasanMateri: string;
+  sumberMateri: string;
   tahapAwal: string;
+  tahapAwalDetail: string;
   tahapInti: string;
   tahapPenutup: string;
   lkpdQuestions: string[];
   evaluasiProses: string;
   evaluasiHasil: string;
+  rubrikEvaluasiProses: string[];
+  rubrikEvaluasiHasil: string[];
 }
 
 const DOMAIN_PRACTICAL_GUIDE: Record<BkDomain, string> = {
@@ -270,9 +274,17 @@ export function buildModuleTeachingPackage(
 
   return {
     ringkasanMateri,
+    sumberMateri:
+      "Panduan Operasional Penyelenggaraan (POP) Bimbingan dan Konseling SMP (Kemendikbudristek Dirjen GTK), Model Layanan Bimbingan dan Konseling SMP Fase D, serta artikel/media edukasi terkurasi Guru BK.",
     tahapAwal: `Guru BK membuka layanan kelas ${gradeLabel} dengan salam, doa, presensi, ice breaking singkat 3 menit, serta menyampaikan tujuan layanan "${topic.materiLayanan}".`,
+    tahapAwalDetail: [
+      `a. Pernyataan Tujuan: Guru BK menyapa peserta didik kelas ${gradeLabel} dengan antusias, mengajak berdoa, melakukan ice breaking singkat, dan menyampaikan tujuan layanan "${topic.materiLayanan}".`,
+      "b. Penjelasan Langkah-langkah Kegiatan: Guru BK menjelaskan alur kegiatan diskusi/refleksi, pembagian peran kelompok, serta tugas pengisian LKPD.",
+      `c. Mengarahkan Kegiatan (Konsolidasi): Guru BK memberikan pengantar singkat mengenai topik "${topic.materiLayanan}" pada aspek ${topic.aspekPerkembangan || "Pengembangan Diri"}.`,
+      "d. Tahap Peralihan (Transisi): Guru BK menanyakan kesiapan peserta didik sebelum beralih menuju Tahap Inti layanan.",
+    ].join("\n"),
     tahapInti: CORE_METHOD_BY_APPROACH[approach](topic.materiLayanan, topic.domain),
-    tahapPenutup: `Guru BK mengajak peserta didik menyimpulkan poin utama, mengisi LKPD refleksi singkat, memberikan penguatan positif, dan menutup dengan salam.`,
+    tahapPenutup: `Guru BK mengajak peserta didik menyimpulkan poin utama, mengisi LKPD refleksi singkat, memberikan penguatan positif, merencanakan tindak lanjut, dan menutup dengan salam.`,
     lkpdQuestions: [
       `1. Setelah mengikuti layanan "${topic.materiLayanan}", hal baru apa yang paling kamu pahami?`,
       `2. Pernahkah kamu mengalami situasi terkait "${topic.materiLayanan}" di sekolah/rumah? Ceritakan singkat!`,
@@ -280,28 +292,97 @@ export function buildModuleTeachingPackage(
       `4. Siapa yang bisa mendukungmu menjalankan kebiasaan tersebut (teman/orang tua/Guru BK)?`,
     ],
     evaluasiProses:
-      "Observasi keaktifan, antusiasme, keterbukaan berdiskusi, dan ketepatan waktu penyelesaian LKPD peserta didik selama layanan.",
+      "Observasi keaktifan, antusiasme, keterbukaan berdiskusi, cara bertanya/berpendapat, dan ketepatan waktu penyelesaian LKPD peserta didik selama layanan.",
     evaluasiHasil:
-      "Refleksi tertulis siswa mengenai pemahaman materi, sikap positif, serta komitmen rencana aksi pasca layanan (U/S/T).",
+      "Refleksi tertulis siswa mengenai suasana pertemuan, kebermanfaatan topik, kejelasan penyampaian, daya tarik kegiatan, serta komitmen rencana aksi pasca layanan.",
+    rubrikEvaluasiProses: [
+      "1. Mengadakan refleksi singkat bersama peserta didik terkait jalannya pertemuan.",
+      "2. Sikap peserta didik dalam mengikuti kegiatan: Semangat / Kurang Semangat / Tidak Semangat.",
+      "3. Cara peserta didik menyampaikan pendapat atau bertanya: Sesuai topik / Kurang sesuai topik / Tidak sesuai topik.",
+      "4. Cara peserta didik memberikan penjelasan atas pertanyaan Guru BK: Mudah dipahami / Kurang mudah dipahami / Sulit dipahami.",
+    ],
+    rubrikEvaluasiHasil: [
+      "1. Merasakan suasana pertemuan: Menyenangkan / Kurang menyenangkan / Tidak menyenangkan.",
+      "2. Topik yang dibahas: Sangat penting / Kurang penting / Tidak penting.",
+      "3. Cara Guru BK menyampaikan materi: Mudah dipahami / Kurang mudah dipahami / Sulit dipahami.",
+      "4. Kegiatan yang diikuti: Menarik / Kurang menarik / Tidak menarik untuk diikuti.",
+    ],
   };
 }
 
 export const DEFAULT_PROGRAM_NARRATIVES = {
-  kataPengantar:
-    "Puji syukur kami panjatkan ke hadirat Tuhan Yang Maha Esa sehingga Program Pelaksanaan Layanan Bimbingan dan Konseling SMP Negeri 3 Cibungbulang ini dapat disusun secara sistematis berpedoman pada Permendikbud Nomor 111 Tahun 2014 dan Panduan Operasional Penyelenggaraan (POP) BK SMP. Penyusunan program diawali dengan asesmen kebutuhan berbasis 10 Tugas Perkembangan (SKKPD Fase D) pada empat bidang layanan (Pribadi, Sosial, Belajar, dan Karir) agar setiap layanan dasar, peminatan, responsif, dan dukungan sistem benar-benar tepat sasaran.",
-  rasional:
-    "Paradigma Bimbingan dan Konseling masa kini berorientasi pada pengenalan potensi, pemenuhan tugas perkembangan, serta pencegahan terjadinya masalah (preventif dan developmental). Peserta didik SMP merupakan generasi Z dan Alpha yang tumbuh akrab dengan teknologi digital, menyukai kolaborasi sosial, dan memerlukan pendampingan karakter agar bijak memanfaatkan teknologi.\n\nBerdasarkan Permendiknas No. 27 Tahun 2008, Guru BK/Konselor merancang, melaksanakan, dan memanfaatkan hasil asesmen kebutuhan peserta didik untuk menyusun program tahunan, rencana operasional (action plan), RPL bimbingan klasikal/kelompok, konseling individual/kelompok, evaluasi proses & hasil, serta tindak lanjut yang profesional bersama seluruh pemangku kepentingan sekolah.",
-  dasarHukum: [
-    "1. Undang-Undang Republik Indonesia Nomor 20 Tahun 2003 tentang Sistem Pendidikan Nasional (Bab I Pasal 1 angka 6 tentang kedudukan Konselor sebagai pendidik).",
-    "2. Peraturan Menteri Pendidikan Nasional Nomor 27 Tahun 2008 tentang Standar Kualifikasi Akademik dan Kompetensi Konselor.",
-    "3. Peraturan Bersama Mendiknas dan Kepala BKN Nomor 03/V/PB/2010 dan Nomor 14 Tahun 2010 tentang Petunjuk Pelaksanaan Jabatan Fungsional Guru dan Angka Kreditnya (rasio minimal 150 peserta didik/konseli).",
-    "4. Peraturan Menteri Pendidikan dan Kebudayaan Nomor 111 Tahun 2014 tentang Bimbingan dan Konseling pada Pendidikan Dasar dan Menengah (4 komponen & 4 bidang layanan).",
-    "5. Peraturan Menteri Pendidikan, Kebudayaan, Riset, dan Teknologi Nomor 25 Tahun 2024 tentang perubahan atas Permendikbud Nomor 15 Tahun 2018 tentang Pemenuhan Beban Kerja Guru, Kepala Sekolah, dan Pengawas Sekolah.",
-    "6. Panduan Operasional Penyelenggaraan (POP) Bimbingan dan Konseling SMP, Kemendikbudristek Dirjen GTK.",
-    "7. Model Layanan Bimbingan dan Konseling Sekolah Menengah Pertama (SMP) Fase D (10 Aspek Perkembangan).",
+  kataPengantar: [
+    "Puji syukur kami haturkan ke hadirat Tuhan Yang Maha Esa, yang telah melimpahkan rahmat, hidayah, dan karunia-Nya sehingga kami dapat menyusun Program Bimbingan dan Konseling SMP Negeri 3 Cibungbulang.",
+    "Dalam Peraturan Menteri Pendidikan dan Kebudayaan Nomor 111 Tahun 2014 tentang Bimbingan dan Konseling pada Pendidikan Dasar dan Menengah disebutkan bahwa komponen layanan Bimbingan dan Konseling memiliki 4 (empat) program yang mencakup: (a) layanan dasar; (b) layanan peminatan dan perencanaan individual; (c) layanan responsif; dan (d) layanan dukungan sistem. Sehubungan dengan hal tersebut, Guru Bimbingan dan Konseling perlu menyusun program guna menunjang kelancaran pelaksanaan kegiatan bimbingan dan konseling di sekolah.",
+    "Di dalam Kurikulum Merdeka Belajar, peran dan tanggung jawab Guru Bimbingan dan Konseling semakin strategis, seperti penelusuran minat dan bakat, pemetaan kebutuhan belajar, serta penguatan karakter peserta didik yang bermuara kepada Profil Pelajar Pancasila. Penyusunan program Bimbingan dan Konseling ini didahului dengan angket kebutuhan yang disesuaikan dengan kondisi nyata peserta didik di sekolah agar layanan benar-benar tepat sasaran.",
+    "Pada kesempatan ini izinkanlah kami mengucapkan terima kasih kepada:\n1. Bapak/Ibu Kepala SMP Negeri 3 Cibungbulang\n2. Rekan-rekan TIM BK SMP Negeri 3 Cibungbulang\n3. Bapak/Ibu Guru, Wali Kelas, dan Karyawan SMP Negeri 3 Cibungbulang",
+    "Kami berharap program pelayanan Bimbingan dan Konseling ini dapat bermanfaat untuk kita semua. Kritik dan saran sangat kami perlukan demi peningkatan mutu penyusunan Program Bimbingan dan Konseling di masa mendatang. Akhirnya kami mengucapkan terima kasih kepada semua pihak yang telah membantu; semoga segala bantuan menjadi amal kebaikan yang mendapat balasan setimpal dari Tuhan Yang Maha Esa. Amin.",
   ].join("\n"),
-  evaluasiPelaporanTindakLanjut:
-    "1. Evaluasi Proses: Dilaksanakan selama layanan berlangsung untuk memantau keterlaksanaan rencana, keaktifan peserta didik, dan efektivitas media.\n2. Evaluasi Hasil: Mengukur perubahan pemahaman diri, sikap positif, serta rencana tindakan peserta didik pasca layanan melalui angket kepuasan dan LKPD refleksi.\n3. Pelaporan: Disusun secara berkala (bulanan dan semesteran) dalam bentuk Jurnal Layanan, Rekap Kebutuhan, dan Rapor BK / Buku Pribadi Siswa.\n4. Tindak Lanjut: Hasil evaluasi digunakan untuk menyempurnakan program semester berikutnya serta menentukan siswa yang membutuhkan layanan responsif lanjutan.",
+  rasional: [
+    "Paradigma bimbingan dan konseling dewasa ini lebih berorientasi pada pengenalan potensi, kebutuhan, dan tugas perkembangan serta pemenuhan kebutuhan dan tugas-tugas perkembangan tersebut. Alih-alih hanya memberikan pelayanan bagi peserta didik yang bermasalah, pemenuhan perkembangan optimal dan pencegahan terjadinya masalah merupakan fokus pelayanan. Atas dasar pemikiran tersebut, pengenalan potensi individu merupakan kegiatan urgen pada awal layanan bantuan yang tertuju pada peserta didik, orang tua, dan sekolah.",
+    "Perkembangan individu pada setiap masa memiliki ciri khas pada setiap generasinya. Peserta didik yang menjadi subjek layanan bimbingan dan konseling saat ini adalah Generasi Z (lahir 1995–2010) dan Generasi Alpha (lahir 2010–2024). Kedua generasi ini akrab dengan teknologi digital dan telepon pintar yang memengaruhi pola pikir, kecepatan kerja, serta cara bersosialisasi di media sosial. Karakteristik utama mereka antara lain: (1) menyukai kegiatan sosial, (2) multitasking, (3) sangat menyukai teknologi, serta (4) cepat mengoperasikan perangkat digital dan peduli terhadap lingkungan (Mark McCrindle, 2020).",
+    "Berdasarkan uraian tersebut tampak jelas betapa pentingnya kedudukan bimbingan dan konseling dalam sistem persekolahan, sehingga diperlukan personel yang kompeten dan profesional sesuai Permendiknas No. 27 Tahun 2008. Kompetensi dan tugas profesional konselor meliputi:\n1. Merancang, melaksanakan, mengadministrasikan, dan memanfaatkan hasil asesmen untuk pengembangan program bimbingan dan konseling;\n2. Merancang program bimbingan dan konseling beserta perangkat layanannya, yaitu RPL bimbingan klasikal, bimbingan kelompok, konseling individual, konseling kelompok, konsultasi, dan kunjungan rumah;\n3. Mengimplementasikan program bimbingan dan konseling serta layanan-layanannya;\n4. Menilai proses dan hasil kegiatan bimbingan dan konseling; dan\n5. Melakukan penelitian dalam bimbingan dan konseling untuk terus meningkatkan mutu layanan.",
+    "Dalam dokumen ini dideskripsikan rancangan program yang menjadi bukti komitmen Guru Bimbingan dan Konseling dalam memberikan pelayanan yang profesional bagi peserta didik. Pelayanan ini juga melibatkan seluruh pemangku kepentingan agar mampu berkolaborasi secara optimal dalam mendukung perkembangan peserta didik.",
+  ].join("\n"),
+  dasarHukum: [
+    "1. Undang-Undang Republik Indonesia Nomor 89 Tahun 1989 (sebagaimana diperbaharui) serta Peraturan Pemerintah Nomor 28 Tahun 1990 tentang Pendidikan Dasar dan Nomor 29 Tahun 1990 tentang Pendidikan Menengah mengenai layanan bimbingan sebagai bagian integral pendidikan.",
+    "2. Undang-Undang Republik Indonesia Nomor 20 Tahun 2003 tentang Sistem Pendidikan Nasional (Bab I Pasal 1 angka 6 tentang kedudukan Konselor sebagai pendidik).",
+    "3. Peraturan Menteri Pendidikan Nasional Republik Indonesia Nomor 22 Tahun 2006 tentang Standar Isi untuk Satuan Pendidikan Dasar dan Menengah (pelayanan konseling dalam kegiatan pengembangan diri).",
+    "4. Peraturan Menteri Pendidikan, Kebudayaan, Riset, dan Teknologi Republik Indonesia Nomor 25 Tahun 2024 tentang perubahan atas Permendikbud Nomor 15 Tahun 2018 tentang Pemenuhan Beban Kerja Guru, Kepala Sekolah, dan Pengawas Sekolah (Pasal 4 ayat 4: pembimbingan minimal 5 rombongan belajar per tahun).",
+    "5. Peraturan Bersama Mendiknas dan Kepala BKN Nomor 03/V/PB/2010 dan Nomor 14 Tahun 2010 tentang Petunjuk Pelaksanaan Jabatan Fungsional Guru dan Angka Kreditnya (rasio wajib minimal 150 dan maksimal 250 konseli per tahun).",
+    "6. Peraturan Menteri Pendidikan Nasional Republik Indonesia Nomor 27 Tahun 2008 tentang Standar Kualifikasi Akademik dan Kompetensi Konselor (17 kompetensi dan 76 sub-kompetensi: pedagogik, kepribadian, sosial, dan profesional).",
+    "7. Peraturan Menteri Pendidikan dan Kebudayaan Nomor 111 Tahun 2014 tentang Bimbingan dan Konseling pada Pendidikan Dasar dan Menengah (4 komponen layanan & 4 bidang layanan).",
+    "8. Panduan Operasional Penyelenggaraan (POP) Bimbingan dan Konseling SMP, 2016, Dirjen Guru dan Tenaga Kependidikan (GTK) Kemendikbud.",
+    "9. Model Layanan Bimbingan dan Konseling Sekolah Menengah Pertama (SMP) Tahun 2021, Pusat Kurikulum dan Perbukuan Kemendikbud (10 Aspek Perkembangan Fase D).",
+  ].join("\n"),
+  identifikasiCapaianIntro: [
+    "Lingkup Capaian Layanan Bimbingan dan Konseling di SMP mencakup 4 (empat) bidang layanan yang meliputi 10 (sepuluh) aspek perkembangan dari tugas perkembangan peserta didik Fase D (kelas VII, VIII, dan IX). Layanan BK diberikan untuk mengoptimalkan pencapaian tugas perkembangan guna memandirikan peserta didik menyongsong abad 21 dalam konteks Indonesia.",
+    "Tujuan layanan disusun berdasarkan capaian layanan yang mencakup tiga tataran: pengenalan (pengetahuan), akomodasi (sikap), dan tindakan (keterampilan). Pencapaian tugas perkembangan ini diarahkan untuk mewujudkan peserta didik yang memiliki kesejahteraan psikologis (psychological well-being) dan Profil Pelajar Pancasila. Acuan alur capaian layanan BK Fase D disajikan pada Tabel 1 di bawah ini.",
+  ].join("\n"),
+  deskripsiKebutuhanIntro:
+    "Kebutuhan peserta didik/konseli diidentifikasi berdasarkan asumsi teoretik dan hasil asesmen kebutuhan (need assessment). Instrumen yang digunakan adalah Instrumen Masalah Umum Peserta Didik (IMU-PD) / Angket 10 Tugas Perkembangan yang disusun mengacu pada Model Layanan Bimbingan dan Konseling SMP sehingga mampu memetakan kebutuhan program sekaligus mendeteksi gejala kebutuhan peserta didik secara akurat.",
+  deskripsiKebutuhanKesimpulan: [
+    "1. Berdasarkan hasil asesmen kebutuhan peserta didik, kebutuhan Layanan Dasar terdiri atas tiga strategi utama yaitu Bimbingan Klasikal, Bimbingan Kelas Besar, dan Layanan melalui Media (poster/leaflet/infografis) sesuai proporsi persentase pada tabel.",
+    "2. Berdasarkan hasil asesmen kebutuhan peserta didik, kebutuhan Layanan Responsif dan Perencanaan Individual terdiri atas Konseling Individu, Konseling Kelompok, Bimbingan Kelompok, dan Layanan Konsultasi sesuai jumlah peserta didik pada tabel.",
+  ].join("\n"),
+  tujuanLayananIntro: [
+    "Setelah Deskripsi Kebutuhan peserta didik dirumuskan, langkah berikutnya adalah perumusan Tujuan Layanan Bimbingan dan Konseling sebagai kompetensi yang dicapai peserta didik setelah memperoleh layanan. Tujuan layanan diselaraskan dengan alur capaian layanan Fase D yang mencakup aspek pengenalan (pengetahuan), akomodasi (sikap), dan tindakan (keterampilan).",
+    "Daftar prioritas materi layanan per kelas berdasarkan persentase jawaban kebutuhan peserta didik diurutkan dari persentase tertinggi hingga terendah di bawah ini.",
+  ].join("\n"),
+  komponenProgram: [
+    "Berdasarkan Permendikbud Nomor 111 Tahun 2014, terdapat empat komponen layanan program bimbingan dan konseling yang diselenggarakan secara kolaboratif:",
+    "1. Layanan Dasar: Layanan terstruktur, terprogram, dan terintegrasi untuk mengembangkan perilaku jangka panjang sesuai tahap dan tugas perkembangan peserta didik. Bersifat preventif dan developmental dengan strategi bimbingan klasikal, kelas besar/lintas kelas, kelompok, serta media tertentu.",
+    "2. Layanan Responsif: Pemberian bantuan kepada peserta didik yang menghadapi kebutuhan atau masalah dan memerlukan pertolongan segera agar tidak mengganggu pencapaian tugas perkembangannya. Mencakup intervensi krisis dan pencegahan pada bidang pribadi, sosial, belajar, maupun karir melalui konseling individu, konseling kelompok, konsultasi, rujukan, atau kunjungan rumah.",
+    "3. Layanan Peminatan dan Perencanaan Individual: Kegiatan sistemik berkelanjutan untuk membantu peserta didik menetapkan tujuan, merencanakan studi/karir masa depan, memahami hasil asesmen minat-bakat (RIASEC, VAK, Kecerdasan Majemuk, Kepribadian), serta memilih jalur SLTA (SMA/SMK/MA) yang sesuai potensi.",
+    "4. Dukungan Sistem: Kegiatan manajemen, tata kerja infrastruktur, administrasi asesmen, penyusunan dan pelaporan program, evaluasi, kolaborasi dengan wali kelas/orang tua/kepala sekolah, serta pengembangan profesionalisme Guru BK secara berkelanjutan.",
+  ].join("\n"),
+  bidangLayanan: [
+    "Untuk mencapai kemandirian dan pengendalian diri peserta didik, layanan bimbingan dan konseling memfasilitasi empat bidang layanan yang saling terpadu:",
+    "1. Bidang Pribadi: Membantu peserta didik memahami, menilai, dan mengembangkan potensi, bakat, minat, serta kondisi kepribadian agar mampu mengambil keputusan bijak mengenai dirinya sendiri.",
+    "2. Bidang Sosial: Membantu peserta didik memahami dan mengembangkan hubungan sosial yang sehat dan efektif dengan teman sebaya, keluarga, dan lingkungan sekolah yang dilandasi etika, empati, dan tanggung jawab sosial.",
+    "3. Bidang Belajar: Membantu peserta didik mengembangkan sikap, kebiasaan, dan strategi belajar mandiri agar mampu menguasai pengetahuan dan keterampilan sesuai program pembelajaran di sekolah.",
+    "4. Bidang Karier: Membantu peserta didik memahami dan menilai informasi pendidikan lanjutan maupun dunia kerja sehingga mampu menentukan pilihan SLTA (SMA/SMK/MA) dan merencanakan cita-cita sesuai potensi diri.",
+  ].join("\n"),
+  rencanaKegiatanIntro: [
+    "Rencana kegiatan (action plan) bimbingan dan konseling merupakan uraian rinci tindakan yang diperlukan untuk mencapai tujuan layanan dalam bentuk tabel operasional. Komponen rencana kegiatan mencakup 10 unsur utama:",
+    "1. Aspek perkembangan (10 tugas perkembangan Fase D);\n2. Capaian layanan (alur capaian kompetensi jenjang SMP);\n3. Tataran internalisasi tujuan (pengenalan, akomodasi, tindakan);\n4. Kelas sasaran layanan (VII, VIII, IX);\n5. Komponen program (layanan dasar, responsif, peminatan/perencanaan individual, dukungan sistem);\n6. Strategi layanan sesuai komponen;\n7. Materi / tema layanan yang relevan;\n8. Metode / teknik pelaksanaan (luring/daring);\n9. Alat / media pendukung (PPT, LKPD, video, instrumen digital);\n10. Evaluasi (proses dan hasil).",
+  ].join("\n"),
+  temaTopikIntro:
+    "Tema/topik merupakan rincian identifikasi capaian layanan peserta didik dalam bidang pribadi, sosial, belajar, dan karir yang mengacu pada Fase D. Tema/topik ini dituangkan ke dalam Rencana Pelaksanaan Layanan (RPL) Bimbingan dan Konseling — termasuk inspirasi RPL satu lembar beserta lampiran bahan ajar dan LKPD — agar pelaksanaan layanan efisien, bermakna, dan terdokumentasi rapi.",
+  evaluasiPelaporanTindakLanjut: [
+    "1. Evaluasi",
+    "Evaluasi ditujukan untuk mengetahui tingkat keterlaksanaan kegiatan dan ketercapaian tujuan program melalui 2 (dua) jenis evaluasi:",
+    "• Evaluasi Proses: Dilaksanakan selama layanan berlangsung dengan memfokuskan keterlibatan, antusiasme, keaktifan berdiskusi, dan kesesuaian media.",
+    "• Evaluasi Hasil: Mengukur keefektifan layanan berdasarkan: (a) pemahaman diri, sikap, dan perilaku baru terkait topik; (b) perasaan positif pasca layanan; serta (c) rencana tindakan nyata yang akan dijalankan peserta didik.",
+    "Langkah pelaksanaan evaluasi: (a) Penyusunan rencana evaluasi; (b) Pengumpulan data; (c) Analisis dan interpretasi data.",
+    "2. Pelaporan",
+    "Pelaporan mendeskripsikan hasil evaluasi proses maupun hasil agar menjadi informasi akuntabel bagi kepala sekolah, wali kelas, dan orang tua. Tiga aspek pokok pelaporan: (a) sistematika logis dan mudah dipahami; (b) sesuai kaidah kebahasaan; serta (c) akurat dan tepat waktu (bulanan/semesteran melalui Jurnal Layanan dan Rapor BK).",
+    "Langkah penyusunan laporan: (a) Tahap persiapan; (b) Pengumpulan dan penyajian data; (c) Penulisan laporan; (d) Sistematika laporan.",
+    "3. Tindak Lanjut",
+    "Hasil evaluasi digunakan untuk menyempurnakan layanan pada periode berikutnya melalui tiga langkah: (a) menentukan aspek perbaikan atau peningkatan; (b) menyusun ulang desain program atau layanan tertentu yang belum efektif; serta (c) melaksanakan kegiatan tindak lanjut sesuai jadwal dan alokasi waktu.",
+  ].join("\n"),
+  anggaranIntro:
+    "Anggaran biaya program dan pelayanan Bimbingan dan Konseling menyesuaikan alokasi sekolah dengan rincian kebutuhan operasional secara cermat, rasional, dan realistik guna mendukung keterlaksanaan asesmen, media bimbingan, administrasi surat resmi, dan pelaporan BK sepanjang tahun pelajaran.",
 };
 
 export interface BudgetItemRow {

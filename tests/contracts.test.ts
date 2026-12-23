@@ -885,3 +885,197 @@ test("Pemetaan Kelas Siswa Baru: 24 soal, skoring server, sebaran heterogen & CS
   assert.ok(csv.includes("Skor Literasi Baca"));
   assert.ok(csv.includes("PPDB-1"));
 });
+
+test("official-builders menghasilkan 6 dokumen resmi lengkap setara Bahan Pendukung", async () => {
+  const { Packer } = await import("docx");
+  const { buildDocxDocument } = await import("@/core/documents/docx-exporter");
+  const {
+    buildActionPlanPopBkDocxPayload,
+    buildAsesmenKebutuhanReportDocxPayload,
+    buildFullProgramTahunanDocxPayload,
+    buildFullRplWithAttachmentsDocxPayload,
+    buildProtaProsemPopBkDocxPayload,
+    buildSilabusDanTemaTopikDocxPayload,
+  } = await import("@/core/documents/official-builders");
+  const {
+    buildProgramAnalytics,
+    generateAutoProtaEntries,
+  } = await import("@/core/domain/program-generator");
+  const {
+    DEFAULT_BUDGET_ITEMS,
+    SKKPD_ITEMS_BY_GRADE,
+  } = await import("@/core/domain/skkpd-curriculum");
+  const { MOCK_NETRI_CLASSES } = await import("@/core/data/mock-netri-seed");
+
+  const makeItems = (g: "VII" | "VIII" | "IX") =>
+    SKKPD_ITEMS_BY_GRADE[g].map((s, idx) => ({
+      id: `99999999-9999-4999-8999-${String(g === "VII" ? 100 : g === "VIII" ? 200 : 300)}${String(idx + 1).padStart(9, "0")}`,
+      itemNumber: s.itemNumber,
+      domain: s.domain,
+      statementText: s.statementText,
+      alurCapaian: s.alurCapaian,
+      materiLayanan: s.materiLayanan,
+      aspekPerkembangan: s.aspekPerkembangan,
+      tataranInternalisasi: s.tataranInternalisasi,
+      targetGrade: g,
+      isActive: true,
+    }));
+
+  const itemsByGrade = {
+    VII: makeItems("VII"),
+    VIII: makeItems("VIII"),
+    IX: makeItems("IX"),
+  };
+
+  const sampleAnswers = Object.fromEntries(
+    itemsByGrade.VII.map((it) => [String(it.itemNumber), (it.itemNumber % 2 === 0 ? 4 : 1) as LikertScore])
+  );
+  const analytics = buildProgramAnalytics(
+    itemsByGrade,
+    [
+      {
+        id: "resp-1",
+        studentId: "stu-1",
+        classId: MOCK_NETRI_CLASSES[0].id,
+        className: "VII-A",
+        gradeLevel: "VII",
+        answers: sampleAnswers,
+        analysis: calculateImuPdProfile(itemsByGrade.VII, sampleAnswers),
+      },
+    ],
+    MOCK_NETRI_CLASSES
+  );
+
+  // Action Plan harus memuat seluruh 4 komponen POP BK
+  const komponenSet = new Set(analytics.actionPlanRows.map((r) => r.komponen));
+  assert.ok(komponenSet.has("Layanan Dasar"));
+  assert.ok(komponenSet.has("Layanan Responsif"));
+  assert.ok(komponenSet.has("Layanan Peminatan dan Perencanaan Individual"));
+  assert.ok(komponenSet.has("Dukungan Sistem"));
+
+  const kop = {
+    agencyLine1: "PEMERINTAH KABUPATEN BOGOR",
+    agencyLine2: "DINAS PENDIDIKAN",
+    schoolName: "SMP Negeri 3 Cibungbulang",
+    schoolAddress: "Jalan Raya Cemplang - Cibatok KM. 04",
+    schoolContact: "NPSN: 20200602",
+  };
+  const signature = {
+    principalTitle: "Kepala Sekolah",
+    principalName: "Dra. Juwariyah, M.Pd",
+    principalNip: "196904041997022002",
+    cityAndDate: "Cibungbulang, 23 Desember 2026",
+    counselorTitle: "Guru Bimbingan dan Konseling",
+    counselorName: "Nika Musrifah, S.Pd",
+    counselorIdLabel: "NIP",
+    counselorNip: "199002032020122013",
+  };
+
+  const progPayload = buildFullProgramTahunanDocxPayload({
+    academicYear: "2026/2027",
+    semester: "GANJIL",
+    schoolName: kop.schoolName,
+    npsn: "20200602",
+    schoolAddress: kop.schoolAddress,
+    districtCity: "Kabupaten Bogor",
+    totalStudents: 884,
+    classCount: 22,
+    approvalDay: "Kamis",
+    approvalDateLabel: "23 Desember 2026",
+    kop,
+    signature,
+    narratives: {},
+    analytics,
+    itemsByGrade,
+    budgetItems: DEFAULT_BUDGET_ITEMS,
+  });
+  assert.ok(progPayload.coverPage);
+  assert.ok(progPayload.approvalPage);
+  assert.ok(progPayload.prefacePage);
+  const progHeadings = (progPayload.blocks ?? [])
+    .filter((b): b is { type: "paragraph"; heading?: string; body: string } => b.type === "paragraph")
+    .map((b) => b.heading ?? "");
+  for (const prefix of ["A. ", "B. ", "C. ", "D. ", "E. ", "F. ", "G. ", "H. ", "I. ", "J. ", "K. ", "L. "]) {
+    assert.ok(progHeadings.some((h) => h.startsWith(prefix)), `Missing section ${prefix}`);
+  }
+  const class7ATable = (progPayload.blocks ?? []).find(
+    (b) => b.type === "table" && b.headers[1] === "Materi Layanan"
+  );
+  assert.ok(class7ATable && class7ATable.type === "table" && class7ATable.rows.length === 30);
+
+  const silabusPayload = buildSilabusDanTemaTopikDocxPayload({
+    academicYear: "2026/2027",
+    gradeLevel: "VII",
+    items: itemsByGrade.VII,
+    kop,
+    signature,
+  });
+  assert.ok(
+    (silabusPayload.blocks ?? []).some(
+      (b) => b.type === "section_heading" && b.text.includes("TEMA/TOPIK") && b.pageBreakBefore
+    )
+  );
+
+  const actionPayload = buildActionPlanPopBkDocxPayload({
+    academicYear: "2026/2027",
+    analytics,
+    kop,
+    signature,
+  });
+  const protaEntries = generateAutoProtaEntries("2026/2027", analytics.classTopicRankings, itemsByGrade);
+  assert.equal(protaEntries.length, 36);
+  const protaPayload = buildProtaProsemPopBkDocxPayload({
+    academicYear: "2026/2027",
+    semester: "GANJIL",
+    protaEntries,
+    kop,
+    signature,
+  });
+  const rplPayload = buildFullRplWithAttachmentsDocxPayload({
+    academicYear: "2026/2027",
+    approach: "POPBK",
+    approachLabel: "POP BK",
+    targetClassLabel: "VII-A",
+    topicTitle: "Beradaptasi di lingkungan sosial yang baru",
+    alurCapaian: "Menampilkan perilaku sosial sesuai norma",
+    fields: {
+      komponenLayanan: "Layanan Dasar",
+      bidangLayanan: "Pribadi",
+      fungsiLayanan: "Pemahaman",
+      tujuanUmum: "Umum",
+      tujuanKhusus: "Khusus",
+      alokasiWaktu: "1 x 40 Menit",
+      metodeTeknik: "Diskusi",
+      mediaAlat: "PPT",
+      tahapAwal: "Awal",
+      tahapInti: "Inti",
+      tahapPenutup: "Penutup",
+      evaluasiProses: "Proses",
+      evaluasiHasil: "Hasil",
+    },
+    includeAttachments: true,
+    kop,
+    signature,
+  });
+  const rplHeadings = (rplPayload.blocks ?? [])
+    .filter((b) => b.type === "section_heading")
+    .map((b) => b.text);
+  assert.ok(rplHeadings.some((t) => t.includes("LAMPIRAN 1")));
+  assert.ok(rplHeadings.some((t) => t.includes("LAMPIRAN 2")));
+  assert.ok(rplHeadings.some((t) => t.includes("LAMPIRAN 3")));
+
+  const asesmenPayload = buildAsesmenKebutuhanReportDocxPayload({
+    academicYear: "2026/2027",
+    analytics,
+    totalStudents: 884,
+    kop,
+    signature,
+  });
+
+  // Pastikan seluruh 6 payload berhasil dirender menjadi buffer .docx valid (> 5 KB)
+  for (const p of [progPayload, silabusPayload, actionPayload, protaPayload, rplPayload, asesmenPayload]) {
+    const doc = await buildDocxDocument(p);
+    const buf = await Packer.toBuffer(doc);
+    assert.ok(buf.length > 5000, `DOCX buffer too small for ${p.filename}: ${buf.length}`);
+  }
+});

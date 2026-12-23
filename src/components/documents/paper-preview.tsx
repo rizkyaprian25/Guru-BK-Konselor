@@ -52,6 +52,8 @@ export interface PaperPreviewProps {
   initialOrientation?: PaperOrientation;
   initialPaddingPx?: number;
   initialLineHeight?: number;
+  hideKop?: boolean;
+  hideFooterSignature?: boolean;
   onExportDocx?: (
     paperSize: PaperSize,
     printDateLabel: string,
@@ -75,6 +77,8 @@ export function PaperPreview({
   initialOrientation = "portrait",
   initialPaddingPx = 8,
   initialLineHeight = 1.45,
+  hideKop = false,
+  hideFooterSignature = false,
   onExportDocx,
   children,
 }: PaperPreviewProps) {
@@ -157,6 +161,9 @@ export function PaperPreview({
     .conf-stamp { display: inline-block; border: 1.5px solid #991b1b; color: #991b1b; padding: 2px 8px; font-size: 8.5pt; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 10px; }
     .doc-title { text-align: center; font-weight: 700; text-transform: uppercase; font-size: 12.5pt; text-decoration: underline; margin: 8px 0 3px; break-after: avoid; page-break-after: avoid; }
     .doc-subtitle { text-align: center; font-weight: 700; font-size: 10.5pt; margin: 0 0 14px; break-after: avoid; page-break-after: avoid; }
+    .doc-page-break { break-before: page; page-break-before: always; }
+    .screen-only-divider { display: none !important; }
+    .cover-page-sheet { min-height: 245mm; display: flex; flex-direction: column; justify-content: space-between; align-items: center; text-align: center; padding: 14mm 8mm; }
     .letter-meta { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 11pt; break-inside: avoid; page-break-inside: avoid; }
     .letter-meta td { border: none !important; padding: 2px 4px !important; vertical-align: top; background: transparent !important; }
     .doc-body { text-align: justify; }
@@ -314,42 +321,46 @@ export function PaperPreview({
           }}
           className={`font-doc-serif mx-auto bg-white p-6 text-slate-950 shadow-md sm:p-10 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-500 [&_td]:p-[var(--cell-pad)] [&_th]:border [&_th]:border-slate-500 [&_th]:bg-slate-100 [&_th]:p-[var(--cell-pad)] [&_th]:text-left ${sheetWidthClass}`}
         >
-          {/* Kop Surat Resmi 2 Logo */}
-          <div className="kop flex items-center justify-between gap-3 pb-2">
-            <img
-              src={resolveAbsoluteUrl(kop.agencyLogoDataUri) || "/logos/logo-kab-bogor.webp"}
-              alt="Logo Pemerintah Kabupaten Bogor"
-              className="kop-logo h-16 w-16 shrink-0 object-contain"
-            />
+          {/* Kop Surat Resmi 2 Logo (dapat disembunyikan pada dokumen model buku ber-Cover) */}
+          {!hideKop && (
+            <>
+              <div className="kop flex items-center justify-between gap-3 pb-2">
+                <img
+                  src={resolveAbsoluteUrl(kop.agencyLogoDataUri) || "/logos/logo-kab-bogor.webp"}
+                  alt="Logo Pemerintah Kabupaten Bogor"
+                  className="kop-logo h-16 w-16 shrink-0 object-contain"
+                />
 
-            <div className="kop-text flex-1 text-center">
-              <p className="kop-line1 text-[13px] font-bold uppercase leading-tight tracking-wide">
-                {kop.agencyLine1}
-              </p>
-              <p className="kop-line2 text-[14px] font-bold uppercase leading-tight tracking-wide">
-                {kop.agencyLine2}
-              </p>
-              <h1 className="kop-school mt-0.5 text-[16px] font-bold uppercase leading-tight tracking-wide sm:text-[17px]">
-                {kop.schoolName}
-              </h1>
-              <p className="kop-meta mt-0.5 text-[11px] text-slate-700">{kop.addressLine}</p>
-              {kop.contactLine && (
-                <p className="kop-meta text-[11px] text-slate-700">{kop.contactLine}</p>
-              )}
-            </div>
+                <div className="kop-text flex-1 text-center">
+                  <p className="kop-line1 text-[13px] font-bold uppercase leading-tight tracking-wide">
+                    {kop.agencyLine1}
+                  </p>
+                  <p className="kop-line2 text-[14px] font-bold uppercase leading-tight tracking-wide">
+                    {kop.agencyLine2}
+                  </p>
+                  <h1 className="kop-school mt-0.5 text-[16px] font-bold uppercase leading-tight tracking-wide sm:text-[17px]">
+                    {kop.schoolName}
+                  </h1>
+                  <p className="kop-meta mt-0.5 text-[11px] text-slate-700">{kop.addressLine}</p>
+                  {kop.contactLine && (
+                    <p className="kop-meta text-[11px] text-slate-700">{kop.contactLine}</p>
+                  )}
+                </div>
 
-            <img
-              src={resolveAbsoluteUrl(kop.schoolLogoDataUri) || "/logos/logo-smpn3-cibungbulang.webp"}
-              alt="Logo SMP Negeri 3 Cibungbulang"
-              className="kop-logo h-16 w-16 shrink-0 object-contain"
-            />
-          </div>
+                <img
+                  src={resolveAbsoluteUrl(kop.schoolLogoDataUri) || "/logos/logo-smpn3-cibungbulang.webp"}
+                  alt="Logo SMP Negeri 3 Cibungbulang"
+                  className="kop-logo h-16 w-16 shrink-0 object-contain"
+                />
+              </div>
 
-          {/* Garis Ganda Tebal-Tipis Tata Naskah Dinas */}
-          <div
-            aria-hidden="true"
-            className="kop-divider mb-4 h-[4px] border-t-[3px] border-b border-slate-950"
-          />
+              {/* Garis Ganda Tebal-Tipis Tata Naskah Dinas */}
+              <div
+                aria-hidden="true"
+                className="kop-divider mb-4 h-[4px] border-t-[3px] border-b border-slate-950"
+              />
+            </>
+          )}
 
           {confidentialStamp && (
             <div className="mb-3">
@@ -378,9 +389,11 @@ export function PaperPreview({
             </table>
           )}
 
-          <h2 className="doc-title text-center text-[15px] font-bold uppercase underline underline-offset-4">
-            {title}
-          </h2>
+          {title && (
+            <h2 className="doc-title text-center text-[15px] font-bold uppercase underline underline-offset-4">
+              {title}
+            </h2>
+          )}
           {subtitle && (
             <p className="doc-subtitle mb-4 mt-1 text-center text-[13px] font-bold text-slate-800">
               {subtitle}
@@ -391,8 +404,8 @@ export function PaperPreview({
             {children}
           </div>
 
-          {/* Blok Tanda Tangan Resmi */}
-          {signatureLayout === "four_party" ? (
+          {/* Blok Tanda Tangan Resmi (dapat disembunyikan bila sudah tercantum di Lembar Pengesahan) */}
+          {!hideFooterSignature && (signatureLayout === "four_party" ? (
             <div className="signature-block mt-7 space-y-6 text-[13px]">
               <div className="signature-grid grid grid-cols-2 gap-8">
                 <div>
@@ -488,7 +501,7 @@ export function PaperPreview({
                 </p>
               </div>
             </div>
-          )}
+          ))}
 
           {tembusan && tembusan.length > 0 && (
             <div className="tembusan mt-6 text-[11px] text-slate-800">

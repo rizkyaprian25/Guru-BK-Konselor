@@ -1,11 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Save } from "lucide-react";
-import type { BkDomain, ClassNeedProfile, ImuPdItem } from "@/contracts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, Plus, Save } from "lucide-react";
+import type { BkDomain, ClassNeedProfile, ImuPdItem, NetriClass } from "@/contracts";
 import { cachedFetchJson } from "@/core/offline/client-cache";
 import { exportDocumentToDocx } from "@/core/documents/docx-exporter";
+import { buildAsesmenKebutuhanReportDocxPayload } from "@/core/documents/official-builders";
 import { buildDocumentMeta, type SchoolSettingsBundle } from "@/core/documents/kop-helper";
+import {
+  buildProgramAnalytics,
+  type AnalyticsResponseInput,
+} from "@/core/domain/program-generator";
 import { SKKPD_TEN_ASPECTS, type TargetGrade } from "@/core/domain/skkpd-curriculum";
 import { PaperPreview } from "@/components/documents/paper-preview";
 import { PageHeader } from "@/components/ui/page-header";
@@ -18,6 +23,9 @@ export default function GuruProfilKelasPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [classProfiles, setClassProfiles] = useState<ClassNeedProfile[]>([]);
+  const [classes, setClasses] = useState<NetriClass[]>([]);
+  const [responses, setResponses] = useState<AnalyticsResponseInput[]>([]);
+  const [totalStudents, setTotalStudents] = useState(0);
   const [itemsByGrade, setItemsByGrade] = useState<Record<TargetGrade, ImuPdItem[]>>({
     VII: [],
     VIII: [],
@@ -40,17 +48,26 @@ export default function GuruProfilKelasPage() {
     setLoading(true);
     setError(null);
     try {
-      const [imuRes, schJson] = await Promise.all([
+      const [imuRes, schJson, ovJson] = await Promise.all([
         fetch("/api/v1/assessments/imupd"),
         cachedFetchJson<{ success: boolean; data?: SchoolSettingsBundle }>(
           "/api/v1/school"
         ),
+        cachedFetchJson<{
+          success: boolean;
+          data?: { classes?: NetriClass[]; totalStudents?: number; totalActiveStudents?: number };
+        }>("/api/v1/netri/overview"),
       ]);
       const json = await imuRes.json();
       if (!json.success || !schJson.success || !schJson.data) {
         throw new Error("Gagal memuat profil kelas & bank soal.");
       }
       setClassProfiles(json.data.classProfiles);
+      setResponses(json.data.responses ?? []);
+      if (ovJson.success && ovJson.data) {
+        setClasses(ovJson.data.classes ?? []);
+        setTotalStudents(ovJson.data.totalStudents ?? ovJson.data.totalActiveStudents ?? 0);
+      }
       const byG: Record<TargetGrade, ImuPdItem[]> = json.data.itemsByGrade ?? {
         VII: json.data.items,
         VIII: json.data.items,
@@ -110,6 +127,11 @@ export default function GuruProfilKelasPage() {
     }
   }
 
+  const analytics = useMemo(
+    () => buildProgramAnalytics(itemsByGrade, responses, classes),
+    [itemsByGrade, responses, classes]
+  );
+
   if (loading) return <LoadingSkeleton rows={3} />;
   if (error || !schoolBundle) {
     return (
@@ -133,6 +155,38 @@ export default function GuruProfilKelasPage() {
         title="Profil Kelas & Bank Soal 10 Tugas Perkembangan"
         description="Agregasi otomatis kebutuhan per rombongan belajar kelas VII–IX beserta bank soal 90 butir resmi (30 VII, 30 VIII, 30 IX) yang mengalir ke Program Tahunan & Modul 1 Tahun."
         badge={`${classProfiles.length} Kelas • 90 Butir`}
+        actions={
+          <button
+            type="button"
+            onClick={async () => {
+              await exportDocumentToDocx(
+                buildAsesmenKebutuhanReportDocxPayload({
+                  academicYear: schoolBundle.netriSchool.activeAcademicYear,
+                  analytics,
+                  totalStudents: totalStudents || 884,
+                  kop: {
+                    agencyLine1: docMeta.kop.agencyLine1,
+                    agencyLine2: docMeta.kop.agencyLine2,
+                    schoolName: docMeta.kop.schoolName,
+                    schoolAddress: docMeta.kop.addressLine,
+                    schoolContact: docMeta.kop.contactLine,
+                    agencyLogoDataUri: docMeta.kop.agencyLogoDataUri,
+                    schoolLogoDataUri: docMeta.kop.schoolLogoDataUri,
+                  },
+                  signature: {
+                    ...docMeta.signature,
+                    cityAndDate: `${docMeta.signature.cityName}, ${new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric" }).format(new Date())}`,
+                  },
+                })
+              );
+              toast.success("Laporan Analisis Kebutuhan SKKPD (.docx) lengkap 30 materi berhasil diunduh.");
+            }}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+          >
+            <Download className="h-4 w-4" />
+            Unduh Laporan Kebutuhan (.docx)
+          </button>
+        }
         guide={{
           title: "Panduan Profil Kelas & Bank Soal",
           steps: [

@@ -14,6 +14,12 @@ import {
   type PaperOrientation,
 } from "@/core/documents/docx-exporter";
 import {
+  buildActionPlanPopBkDocxPayload,
+  buildProtaProsemPopBkDocxPayload,
+  buildSilabusDanTemaTopikDocxPayload,
+} from "@/core/documents/official-builders";
+import {
+  buildPopBkYearlyScheduleRows,
   buildProgramAnalytics,
   generateAutoProtaEntries,
   type AnalyticsResponseInput,
@@ -132,6 +138,48 @@ export default function ProtaProsemPage() {
     return SKKPD_ITEMS_BY_GRADE[syllabusGrade];
   }, [itemsByGrade, syllabusGrade]);
 
+  const schedulePreviewRows = useMemo(
+    () => buildPopBkYearlyScheduleRows(entries, activeSemester),
+    [entries, activeSemester]
+  );
+
+  const temaTopikPreviewRows = useMemo(() => {
+    const aspectOrder: string[] = [];
+    const grouped = new Map<
+      string,
+      { tataran: string; entries: Array<{ domain: string; materi: string }> }
+    >();
+    for (const it of syllabusRows) {
+      const aspek = it.aspekPerkembangan || "Pengembangan Diri";
+      if (!grouped.has(aspek)) {
+        aspectOrder.push(aspek);
+        grouped.set(aspek, {
+          tataran: it.tataranInternalisasi || it.alurCapaian || "-",
+          entries: [],
+        });
+      }
+      grouped.get(aspek)?.entries.push({
+        domain: it.domain.toUpperCase(),
+        materi: it.materiLayanan,
+      });
+    }
+    const rows: Array<{ aspek: string; tataran: string; domain: string; materi: string; key: string }> = [];
+    aspectOrder.forEach((aspek) => {
+      const bucket = grouped.get(aspek);
+      if (!bucket) return;
+      bucket.entries.forEach((entry, idx) => {
+        rows.push({
+          key: `${aspek}-${idx}-${entry.materi}`,
+          aspek: idx === 0 ? aspek : "",
+          tataran: idx === 0 ? bucket.tataran : "",
+          domain: entry.domain,
+          materi: entry.materi,
+        });
+      });
+    });
+    return rows;
+  }, [syllabusRows]);
+
   function updateEntry(id: string, patch: Partial<ProtaProsemEntry>) {
     setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
   }
@@ -218,43 +266,31 @@ export default function ProtaProsemPage() {
     orientation?: PaperOrientation
   ) {
     if (!schoolMeta) return;
-    await exportDocumentToDocx({
-      filename: `Prota_Prosem_BK_${activeSemester}_${defaultAcademicYear.replace("/", "-")}`,
-      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
-      orientation: orientation ?? "landscape",
-      kop: {
-        agencyLine1: schoolMeta.kop.agencyLine1,
-        agencyLine2: schoolMeta.kop.agencyLine2,
-        schoolName: schoolMeta.kop.schoolName,
-        schoolAddress: schoolMeta.kop.addressLine,
-        schoolContact: schoolMeta.kop.contactLine,
-        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
-        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
-      },
-      documentTitle: `PROGRAM TAHUNAN & SEMESTER (SEMESTER ${activeSemester})`,
-      documentSubtitle: `Tahun Ajaran ${defaultAcademicYear}`,
-      blocks: [
-        {
-          type: "table",
-          headers: ["No", "Kelas", "Aspek Perkembangan", "Materi Layanan", "Strategi", ...currentMonths],
-          rows: visibleEntries.map((r, idx) => [
-            String(idx + 1),
-            r.gradeLevel,
-            r.developmentalAspect,
-            r.serviceTopic,
-            r.serviceType,
-            ...currentMonths.map((m) => (r.monthSchedule[m] ? "✓" : "")),
-          ]),
+    await exportDocumentToDocx(
+      buildProtaProsemPopBkDocxPayload({
+        academicYear: defaultAcademicYear,
+        semester: activeSemester,
+        protaEntries: entries,
+        paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+        orientation: orientation ?? "landscape",
+        kop: {
+          agencyLine1: schoolMeta.kop.agencyLine1,
+          agencyLine2: schoolMeta.kop.agencyLine2,
+          schoolName: schoolMeta.kop.schoolName,
+          schoolAddress: schoolMeta.kop.addressLine,
+          schoolContact: schoolMeta.kop.contactLine,
+          agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+          schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
         },
-      ],
-      signature: {
-        ...schoolMeta.signature,
-        cityAndDate:
-          cityAndDate ||
-          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
-      },
-    });
-    toast.success(`Berkas Prota/Prosem Semester ${activeSemester} berhasil diunduh.`);
+        signature: {
+          ...schoolMeta.signature,
+          cityAndDate:
+            cityAndDate ||
+            `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
+        },
+      })
+    );
+    toast.success(`Berkas Prota/Prosem Tabel 11 POP BK Semester ${activeSemester} berhasil diunduh.`);
   }
 
   async function handleExportActionPlanDocx(
@@ -263,56 +299,30 @@ export default function ProtaProsemPage() {
     orientation?: PaperOrientation
   ) {
     if (!schoolMeta) return;
-    await exportDocumentToDocx({
-      filename: `Rencana_Operasional_Action_Plan_BK_${defaultAcademicYear.replace("/", "-")}`,
-      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
-      orientation: orientation ?? "landscape",
-      kop: {
-        agencyLine1: schoolMeta.kop.agencyLine1,
-        agencyLine2: schoolMeta.kop.agencyLine2,
-        schoolName: schoolMeta.kop.schoolName,
-        schoolAddress: schoolMeta.kop.addressLine,
-        schoolContact: schoolMeta.kop.contactLine,
-        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
-        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
-      },
-      documentTitle: "RENCANA OPERASIONAL (ACTION PLAN) BIMBINGAN DAN KONSELING",
-      documentSubtitle: `Format Tabel 10 POP BK SMP • Tahun Ajaran ${defaultAcademicYear}`,
-      blocks: [
-        {
-          type: "table",
-          headers: [
-            "Bidang",
-            "Tujuan / Tataran",
-            "Komponen",
-            "Strategi",
-            "Kls",
-            "Materi",
-            "Metode",
-            "Media",
-            "Evaluasi",
-          ],
-          rows: analytics.actionPlanRows.map((r) => [
-            r.bidang.toUpperCase(),
-            r.tujuanLayanan,
-            r.komponen,
-            r.strategi,
-            r.kelas,
-            r.materi,
-            r.metode,
-            r.media,
-            r.evaluasi,
-          ]),
+    await exportDocumentToDocx(
+      buildActionPlanPopBkDocxPayload({
+        academicYear: defaultAcademicYear,
+        analytics,
+        paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+        orientation: orientation ?? "landscape",
+        kop: {
+          agencyLine1: schoolMeta.kop.agencyLine1,
+          agencyLine2: schoolMeta.kop.agencyLine2,
+          schoolName: schoolMeta.kop.schoolName,
+          schoolAddress: schoolMeta.kop.addressLine,
+          schoolContact: schoolMeta.kop.contactLine,
+          agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+          schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
         },
-      ],
-      signature: {
-        ...schoolMeta.signature,
-        cityAndDate:
-          cityAndDate ||
-          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
-      },
-    });
-    toast.success("Berkas Rencana Operasional (Action Plan) .docx berhasil diunduh.");
+        signature: {
+          ...schoolMeta.signature,
+          cityAndDate:
+            cityAndDate ||
+            `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
+        },
+      })
+    );
+    toast.success("Berkas Rencana Operasional (Action Plan 4 Komponen POP BK) .docx berhasil diunduh.");
   }
 
   async function handleExportSyllabusDocx(
@@ -321,49 +331,31 @@ export default function ProtaProsemPage() {
     orientation?: PaperOrientation
   ) {
     if (!schoolMeta) return;
-    await exportDocumentToDocx({
-      filename: `Silabus_Layanan_BK_Kelas_${syllabusGrade}_${defaultAcademicYear.replace("/", "-")}`,
-      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
-      orientation: orientation ?? "landscape",
-      kop: {
-        agencyLine1: schoolMeta.kop.agencyLine1,
-        agencyLine2: schoolMeta.kop.agencyLine2,
-        schoolName: schoolMeta.kop.schoolName,
-        schoolAddress: schoolMeta.kop.addressLine,
-        schoolContact: schoolMeta.kop.contactLine,
-        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
-        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
-      },
-      documentTitle: `SILABUS LAYANAN PROGRAM BIMBINGAN DAN KONSELING — KELAS ${syllabusGrade}`,
-      documentSubtitle: `Komponen Program: Layanan Dasar • Tahun Ajaran ${defaultAcademicYear}`,
-      blocks: [
-        {
-          type: "table",
-          headers: [
-            "Aspek Perkembangan",
-            "Alur Capaian Layanan BK",
-            "Tataran Internalisasi Tujuan",
-            "Bidang",
-            "Materi Layanan",
-          ],
-          rows: syllabusRows.map((r) => [
-            r.aspekPerkembangan || "-",
-            r.alurCapaian || "-",
-            r.tataranInternalisasi || "-",
-            r.domain.toUpperCase(),
-            r.materiLayanan,
-          ]),
-          columnWidthsPct: [18, 25, 25, 10, 22],
+    await exportDocumentToDocx(
+      buildSilabusDanTemaTopikDocxPayload({
+        academicYear: defaultAcademicYear,
+        gradeLevel: syllabusGrade,
+        items: syllabusRows,
+        paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+        orientation: orientation ?? "landscape",
+        kop: {
+          agencyLine1: schoolMeta.kop.agencyLine1,
+          agencyLine2: schoolMeta.kop.agencyLine2,
+          schoolName: schoolMeta.kop.schoolName,
+          schoolAddress: schoolMeta.kop.addressLine,
+          schoolContact: schoolMeta.kop.contactLine,
+          agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+          schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
         },
-      ],
-      signature: {
-        ...schoolMeta.signature,
-        cityAndDate:
-          cityAndDate ||
-          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
-      },
-    });
-    toast.success(`Silabus Layanan Kelas ${syllabusGrade} (.docx) berhasil diunduh.`);
+        signature: {
+          ...schoolMeta.signature,
+          cityAndDate:
+            cityAndDate ||
+            `${schoolMeta.signature.cityName}, ${formatIndonesianDate(new Date().toISOString())}`,
+        },
+      })
+    );
+    toast.success(`Silabus & Tema/Topik Kelas ${syllabusGrade} (.docx) berhasil diunduh.`);
   }
 
   return (
@@ -553,20 +545,21 @@ export default function ProtaProsemPage() {
           {schoolMeta && (
             <PaperPreview
               title={`MATRIKS PROTA & PROSEM — SEMESTER ${activeSemester}`}
-              subtitle={`Tahun Ajaran ${defaultAcademicYear}`}
+              subtitle={`Format Tabel 11 POP BK SMP (Persiapan, Pelaksanaan & Evaluasi) • Tahun Ajaran ${defaultAcademicYear}`}
               kop={schoolMeta.kop}
               signature={schoolMeta.signature}
               initialPaperSize={schoolMeta.printSettings.paperSize}
               initialOrientation="landscape"
               onExportDocx={handleExportMatriksDocx}
             >
-              <table className="compact-table w-full border-collapse border border-black text-left text-[10.5px]">
+              <table className="compact-table w-full border-collapse border border-black text-left text-[10px]">
                 <thead>
                   <tr>
                     <th className="border border-black bg-slate-100 px-1.5 py-1">No</th>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">Kelompok</th>
                     <th className="border border-black bg-slate-100 px-1.5 py-1">Kls</th>
-                    <th className="border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
-                    <th className="border border-black bg-slate-100 px-1.5 py-1">Materi Layanan</th>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">Aspek / Kegiatan</th>
+                    <th className="border border-black bg-slate-100 px-1.5 py-1">Topik / Materi Layanan</th>
                     <th className="border border-black bg-slate-100 px-1.5 py-1">Strategi</th>
                     {currentMonths.map((m) => (
                       <th key={m} className="border border-black bg-slate-100 px-1.5 py-1 text-center">
@@ -576,13 +569,14 @@ export default function ProtaProsemPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleEntries.map((r, idx) => (
-                    <tr key={r.id}>
+                  {schedulePreviewRows.map((r, idx) => (
+                    <tr key={`${r.group}-${r.topic}-${idx}`}>
                       <td className="border border-black px-1.5 py-1 text-center">{idx + 1}</td>
+                      <td className="border border-black px-1.5 py-1 text-[9px] font-semibold">{r.group}</td>
                       <td className="border border-black px-1.5 py-1 text-center">{r.gradeLevel}</td>
-                      <td className="border border-black px-1.5 py-1">{r.developmentalAspect}</td>
-                      <td className="border border-black px-1.5 py-1">{r.serviceTopic}</td>
-                      <td className="border border-black px-1.5 py-1">{r.serviceType}</td>
+                      <td className="border border-black px-1.5 py-1">{r.aspect}</td>
+                      <td className="border border-black px-1.5 py-1">{r.topic}</td>
+                      <td className="border border-black px-1.5 py-1">{r.strategy}</td>
                       {currentMonths.map((m) => (
                         <td key={m} className="border border-black px-1.5 py-1 text-center font-bold">
                           {r.monthSchedule[m] ? "✓" : ""}
@@ -663,38 +657,70 @@ export default function ProtaProsemPage() {
             ))}
           </div>
 
-          <PaperPreview
-            title={`SILABUS LAYANAN PROGRAM BIMBINGAN DAN KONSELING — KELAS ${syllabusGrade}`}
-            subtitle={`Komponen Program: Layanan Dasar • Tahun Ajaran ${defaultAcademicYear}`}
-            kop={schoolMeta.kop}
-            signature={schoolMeta.signature}
-            initialPaperSize={schoolMeta.printSettings.paperSize}
-            initialOrientation="landscape"
-            onExportDocx={handleExportSyllabusDocx}
-          >
-            <table className="compact-table w-full border-collapse border border-black text-left text-[10px]">
-              <thead>
-                <tr>
-                  <th className="w-[18%] border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
-                  <th className="w-[24%] border border-black bg-slate-100 px-1.5 py-1">Alur Capaian Layanan BK</th>
-                  <th className="w-[26%] border border-black bg-slate-100 px-1.5 py-1">Tataran Internalisasi Tujuan</th>
-                  <th className="w-[10%] border border-black bg-slate-100 px-1.5 py-1">Bidang</th>
-                  <th className="w-[22%] border border-black bg-slate-100 px-1.5 py-1">Materi Layanan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {syllabusRows.map((r, i) => (
-                  <tr key={`${r.itemNumber}-${i}`}>
-                    <td className="border border-black px-1.5 py-1 font-semibold">{r.aspekPerkembangan || "-"}</td>
-                    <td className="border border-black px-1.5 py-1">{r.alurCapaian || "-"}</td>
-                    <td className="border border-black px-1.5 py-1">{r.tataranInternalisasi || "-"}</td>
-                    <td className="border border-black px-1.5 py-1 uppercase">{r.domain}</td>
-                    <td className="border border-black px-1.5 py-1 font-medium">{r.materiLayanan}</td>
+            <PaperPreview
+              title={`SILABUS LAYANAN PROGRAM BIMBINGAN DAN KONSELING — KELAS ${syllabusGrade}`}
+              subtitle={`Komponen Program: Layanan Dasar • Tahun Ajaran ${defaultAcademicYear} (${syllabusRows.length} Materi)`}
+              kop={schoolMeta.kop}
+              signature={schoolMeta.signature}
+              initialPaperSize={schoolMeta.printSettings.paperSize}
+              initialOrientation="landscape"
+              onExportDocx={handleExportSyllabusDocx}
+            >
+              <table className="compact-table w-full border-collapse border border-black text-left text-[10px]">
+                <thead>
+                  <tr>
+                    <th className="w-[18%] border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
+                    <th className="w-[24%] border border-black bg-slate-100 px-1.5 py-1">Alur Capaian Layanan BK</th>
+                    <th className="w-[26%] border border-black bg-slate-100 px-1.5 py-1">Tataran Internalisasi Tujuan</th>
+                    <th className="w-[10%] border border-black bg-slate-100 px-1.5 py-1">Bidang</th>
+                    <th className="w-[22%] border border-black bg-slate-100 px-1.5 py-1">Materi Layanan</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </PaperPreview>
+                </thead>
+                <tbody>
+                  {syllabusRows.map((r, i) => (
+                    <tr key={`${r.itemNumber}-${i}`}>
+                      <td className="border border-black px-1.5 py-1 font-semibold">{r.aspekPerkembangan || "-"}</td>
+                      <td className="border border-black px-1.5 py-1">{r.alurCapaian || "-"}</td>
+                      <td className="border border-black px-1.5 py-1">{r.tataranInternalisasi || "-"}</td>
+                      <td className="border border-black px-1.5 py-1 uppercase">{r.domain}</td>
+                      <td className="border border-black px-1.5 py-1 font-medium">{r.materiLayanan}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="doc-page-break pt-5">
+                <div className="screen-only-divider mb-3 border-t border-dashed border-slate-300 text-center text-[10px] text-slate-400">
+                  — Halaman Baru: Tabel 2 Tema/Topik Layanan BK —
+                </div>
+                <h3 className="!text-center text-[14px] font-bold uppercase underline">
+                  TEMA/TOPIK LAYANAN BIMBINGAN KONSELING
+                </h3>
+                <p className="mb-3 mt-1 text-center text-[11px] font-bold">
+                  Kelas: {syllabusGrade} • Komponen Program: Layanan Dasar • Tahun Ajaran {defaultAcademicYear}
+                </p>
+                <table className="compact-table w-full border-collapse border border-black text-left text-[10px]">
+                  <thead>
+                    <tr>
+                      <th className="w-[22%] border border-black bg-slate-100 px-1.5 py-1">Aspek Perkembangan</th>
+                      <th className="w-[38%] border border-black bg-slate-100 px-1.5 py-1">Tataran Internalisasi Tujuan</th>
+                      <th className="w-[12%] border border-black bg-slate-100 px-1.5 py-1">Bidang</th>
+                      <th className="w-[28%] border border-black bg-slate-100 px-1.5 py-1">Materi Layanan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {temaTopikPreviewRows.map((row) => (
+                      <tr key={row.key}>
+                        <td className="border border-black px-1.5 py-1 font-semibold">{row.aspek}</td>
+                        <td className="border border-black px-1.5 py-1">{row.tataran}</td>
+                        <td className="border border-black px-1.5 py-1 uppercase">{row.domain}</td>
+                        <td className="border border-black px-1.5 py-1 font-medium">{row.materi}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </PaperPreview>
         </div>
       )}
     </div>

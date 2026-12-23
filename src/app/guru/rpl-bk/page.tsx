@@ -32,6 +32,7 @@ import {
   exportDocumentToDocx,
   type PaperOrientation,
 } from "@/core/documents/docx-exporter";
+import { buildFullRplWithAttachmentsDocxPayload } from "@/core/documents/official-builders";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast-provider";
 import {
@@ -60,6 +61,7 @@ interface RplStructuredFields {
   bidangLayanan: string;
   alokasiWaktu: string;
   fungsiLayanan: string;
+  sumberMateri: string;
   tujuanUmum: string;
   tujuanKhusus: string;
   metodeTeknik: string;
@@ -76,6 +78,8 @@ const DEFAULT_RPL_FIELDS: RplStructuredFields = {
   bidangLayanan: "Pribadi & Sosial",
   alokasiWaktu: "1 x 40 Menit (1 Pertemuan)",
   fungsiLayanan: "Pemahaman dan Pengembangan",
+  sumberMateri:
+    "Panduan Operasional Penyelenggaraan (POP) BK SMP Kemendikbudristek, Model Layanan BK SMP Fase D, dan Referensi Layanan BK.",
   tujuanUmum:
     "Peserta didik mampu memahami nilai karakter, membangun komunikasi asertif, dan menjaga iklim kelas yang saling menghormati.",
   tujuanKhusus:
@@ -188,6 +192,7 @@ export default function RplBkPage() {
   const [activePackage, setActivePackage] = useState<ModuleTeachingPackage | null>(null);
   const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
   const [loggingJournal, setLoggingJournal] = useState(false);
+  const [includeAttachments, setIncludeAttachments] = useState(true);
 
   async function loadData() {
     setLoading(true);
@@ -330,12 +335,13 @@ export default function RplBkPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          serviceDate: todayIso,
-          semester: programBk?.semester === "GENAP" ? "Semester Genap" : "Semester Ganjil",
-          targetClassOrStudent: `Kelas ${selectedModuleClass.name} (Sekelas - ${selectedModuleClass.studentCount} Siswa)`,
-          serviceType: "Bimbingan Klasikal",
-          activitySummary: `Pelaksanaan modul layanan (${activeDoc.approach}): "${activeDoc.topicTitle}". ${fields.tahapInti.slice(0, 160)}`,
-          outcomeAndFollowup:
+          academicYear: programBk?.academicYear ?? "2026/2027",
+          semester: programBk?.semester === "GENAP" ? "GENAP" : "GANJIL",
+          activityDate: todayIso,
+          targetSubject: `Kelas ${selectedModuleClass.name} (Sekelas - ${selectedModuleClass.studentCount} Siswa)`,
+          serviceActivity: "Bimbingan Klasikal",
+          descriptionText: `Pelaksanaan modul layanan (${activeDoc.approach}): "${activeDoc.topicTitle}". ${fields.tahapInti.slice(0, 160)}`,
+          achievedOutcome:
             "Peserta didik mengikuti layanan dengan baik dan menyelesaikan LKPD refleksi diri.",
           idempotencyKey: crypto.randomUUID(),
         }),
@@ -464,64 +470,48 @@ export default function RplBkPage() {
   ) {
     if (!activeDoc || !schoolMeta) return;
     invalidateClientCache("/api/v1/program");
-    await exportDocumentToDocx({
-      filename: `RPL_BK_${activeDoc.approach}_${activeDoc.topicTitle.replace(/\s+/g, "_")}`,
-      paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
-      orientation: orientation ?? "portrait",
-      kop: {
-        agencyLine1: schoolMeta.kop.agencyLine1,
-        agencyLine2: schoolMeta.kop.agencyLine2,
-        schoolName: schoolMeta.kop.schoolName,
-        schoolAddress: schoolMeta.kop.addressLine,
-        schoolContact: schoolMeta.kop.contactLine,
-        agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
-        schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
-      },
-      documentTitle: "RENCANA PELAKSANAAN LAYANAN (RPL) BIMBINGAN DAN KONSELING",
-      documentSubtitle: `${APPROACH_LABELS[activeDoc.approach]} • Kelas ${targetClassLabel}`,
-      blocks: [
-        {
-          type: "table",
-          headers: ["Komponen RPL (Standar Permendikbud No. 111/2014)", "Rincian Layanan"],
-          rows: [
-            ["A. Komponen Layanan", fields.komponenLayanan],
-            ["B. Bidang Layanan", fields.bidangLayanan],
-            ["C. Topik / Tema Layanan", activeDoc.topicTitle],
-            ["D. Sasaran / Kelas", `Peserta Didik Kelas ${targetClassLabel}`],
-            ["E. Alokasi Waktu", fields.alokasiWaktu],
-            ["F. Fungsi Layanan", fields.fungsiLayanan],
-            ["G. Capaian Layanan", activeDoc.alurCapaian],
-            ["H. Metode / Teknik & Media", `${fields.metodeTeknik} | Media: ${fields.mediaAlat}`],
-          ],
-          keepTogether: true,
-          columnWidthsPct: [36, 64],
+    await exportDocumentToDocx(
+      buildFullRplWithAttachmentsDocxPayload({
+        filename: `RPL_BK_${activeDoc.approach}_${activeDoc.topicTitle.replace(/\s+/g, "_")}.docx`,
+        academicYear: programBk?.academicYear ?? "2026/2027",
+        paperSize: paperSize ?? schoolMeta.printSettings.paperSize,
+        orientation: orientation ?? "portrait",
+        approach: activeDoc.approach,
+        approachLabel: APPROACH_LABELS[activeDoc.approach],
+        targetClassLabel,
+        topicTitle: activeDoc.topicTitle,
+        alurCapaian: activeDoc.alurCapaian,
+        fields,
+        teachingPackage: activePackage ?? undefined,
+        includeAttachments,
+        kop: {
+          agencyLine1: schoolMeta.kop.agencyLine1,
+          agencyLine2: schoolMeta.kop.agencyLine2,
+          schoolName: schoolMeta.kop.schoolName,
+          schoolAddress: schoolMeta.kop.addressLine,
+          schoolContact: schoolMeta.kop.contactLine,
+          agencyLogoDataUri: schoolMeta.kop.agencyLogoDataUri,
+          schoolLogoDataUri: schoolMeta.kop.schoolLogoDataUri,
         },
-        { type: "paragraph", heading: "1. Tujuan Umum", body: fields.tujuanUmum },
-        { type: "paragraph", heading: "2. Tujuan Khusus", body: fields.tujuanKhusus },
-        { type: "paragraph", heading: "3. Tahap Awal / Pendahuluan", body: fields.tahapAwal },
-        {
-          type: "paragraph",
-          heading: `4. Tahap Inti (${activeDoc.approach})`,
-          body: fields.tahapInti,
+        signature: {
+          principalTitle: schoolMeta.signature.principalTitle,
+          principalName: schoolMeta.signature.principalName,
+          principalNip: schoolMeta.signature.principalNip,
+          cityAndDate:
+            cityAndDate ||
+            `${schoolMeta.signature.cityName}, ${formatIndonesianDate(activeDoc.updatedAt)}`,
+          counselorTitle: schoolMeta.signature.counselorTitle,
+          counselorName: schoolMeta.signature.counselorName,
+          counselorIdLabel: schoolMeta.signature.counselorIdLabel,
+          counselorNip: schoolMeta.signature.counselorNip,
         },
-        { type: "paragraph", heading: "5. Tahap Penutup", body: fields.tahapPenutup },
-        { type: "paragraph", heading: "6. Evaluasi Proses", body: fields.evaluasiProses },
-        { type: "paragraph", heading: "7. Evaluasi Hasil", body: fields.evaluasiHasil },
-      ],
-      signature: {
-        principalTitle: schoolMeta.signature.principalTitle,
-        principalName: schoolMeta.signature.principalName,
-        principalNip: schoolMeta.signature.principalNip,
-        cityAndDate:
-          cityAndDate ||
-          `${schoolMeta.signature.cityName}, ${formatIndonesianDate(activeDoc.updatedAt)}`,
-        counselorTitle: schoolMeta.signature.counselorTitle,
-        counselorName: schoolMeta.signature.counselorName,
-        counselorIdLabel: schoolMeta.signature.counselorIdLabel,
-        counselorNip: schoolMeta.signature.counselorNip,
-      },
-    });
-    toast.success("Berkas RPL .docx berhasil diunduh.");
+      })
+    );
+    toast.success(
+      includeAttachments
+        ? "Berkas RPL .docx lengkap Lampiran 1–3 (Bahan Ajar, LKPD & Evaluasi) berhasil diunduh."
+        : "Berkas RPL ringkas .docx berhasil diunduh."
+    );
   }
 
   async function handleCopyEvalLink() {
@@ -829,6 +819,25 @@ export default function RplBkPage() {
               </div>
 
               <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-semibold text-slate-700">J. Sumber Materi (Lampiran 9 POP BK)</span>
+                <input
+                  value={fields.sumberMateri}
+                  onChange={(e) => updateField("sumberMateri", e.target.value)}
+                  className="min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-slate-50/70 px-3 text-sm text-slate-900"
+                />
+              </label>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={includeAttachments}
+                  onChange={(e) => setIncludeAttachments(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--brand-primary)]"
+                />
+                Sertakan Lampiran 1–3 (Bahan Ajar, LKPD Refleksi &amp; Instrumen Evaluasi POP BK) di cetak PDF &amp; Word
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
                 <span className="font-semibold text-slate-700">1. Tahap Awal / Pendahuluan</span>
                 <textarea
                   rows={2}
@@ -1012,6 +1021,14 @@ export default function RplBkPage() {
                           {fields.metodeTeknik} | Media: {fields.mediaAlat}
                         </td>
                       </tr>
+                      <tr>
+                        <td className="border border-black bg-slate-50 px-2.5 py-1.5 font-bold">
+                          J. Sumber Materi
+                        </td>
+                        <td className="border border-black px-2.5 py-1.5">
+                          {fields.sumberMateri || DEFAULT_RPL_FIELDS.sumberMateri}
+                        </td>
+                      </tr>
                     </tbody>
                   </table>
 
@@ -1096,6 +1113,106 @@ export default function RplBkPage() {
                       </tr>
                     </tbody>
                   </table>
+
+                  {includeAttachments && (() => {
+                    const previewPkg =
+                      activePackage ??
+                      buildModuleTeachingPackage(
+                        {
+                          materiLayanan: activeDoc.topicTitle,
+                          aspekPerkembangan: activeDoc.alurCapaian,
+                          alurCapaian: activeDoc.alurCapaian,
+                          tataranInternalisasi: fields.tujuanKhusus,
+                          domain: fields.bidangLayanan.toLowerCase().includes("sosial")
+                            ? "sosial"
+                            : fields.bidangLayanan.toLowerCase().includes("belajar")
+                              ? "belajar"
+                              : fields.bidangLayanan.toLowerCase().includes("karir") ||
+                                  fields.bidangLayanan.toLowerCase().includes("karier")
+                                ? "karir"
+                                : "pribadi",
+                          gradeLevel: targetClassLabel,
+                        },
+                        activeDoc.approach
+                      );
+                    return (
+                      <>
+                        <div className="doc-page-break pt-5">
+                          <div className="screen-only-divider mb-3 border-t border-dashed border-slate-300 text-center text-[10px] text-slate-400">
+                            — Halaman Baru: Lampiran 1 Bahan Ajar —
+                          </div>
+                          <h3 className="!text-center text-[14px] font-bold uppercase underline">
+                            LAMPIRAN 1: URAIAN MATERI / BAHAN AJAR LAYANAN
+                          </h3>
+                          <p className="mb-3 mt-1 text-center text-[11px] font-bold">
+                            Topik: {activeDoc.topicTitle} • Kelas {targetClassLabel}
+                          </p>
+                          <p className="whitespace-pre-line">{previewPkg.ringkasanMateri}</p>
+                        </div>
+
+                        <div className="doc-page-break pt-5 space-y-3">
+                          <div className="screen-only-divider mb-3 border-t border-dashed border-slate-300 text-center text-[10px] text-slate-400">
+                            — Halaman Baru: Lampiran 2 LKPD &amp; Lampiran 3 Evaluasi —
+                          </div>
+                          <h3 className="!text-center text-[14px] font-bold uppercase underline">
+                            LAMPIRAN 2: LEMBAR KERJA PESERTA DIDIK (LKPD)
+                          </h3>
+                          <table className="compact-table w-full border-collapse border border-black text-left">
+                            <tbody>
+                              <tr><td className="w-[30%] border border-black px-2 py-1 font-bold">Nama Lengkap</td><td className="border border-black px-2 py-1">............................................................</td></tr>
+                              <tr><td className="border border-black px-2 py-1 font-bold">Kelas / Absen</td><td className="border border-black px-2 py-1">{targetClassLabel} / .........</td></tr>
+                              <tr><td className="border border-black px-2 py-1 font-bold">Tanggal</td><td className="border border-black px-2 py-1">............................................................</td></tr>
+                            </tbody>
+                          </table>
+                          <ol className="ml-5 list-decimal space-y-2">
+                            {previewPkg.lkpdQuestions.map((qText) => (
+                              <li key={qText}>{qText.replace(/^\d+\.\s*/, "")}</li>
+                            ))}
+                          </ol>
+
+                          <h3 className="!mt-6 !text-center text-[13.5px] font-bold uppercase underline">
+                            LAMPIRAN 3: INSTRUMEN EVALUASI PROSES &amp; HASIL (POP BK)
+                          </h3>
+                          <table className="compact-table w-full border-collapse border border-black text-left text-[10.5px]">
+                            <thead>
+                              <tr className="bg-slate-100">
+                                <th className="w-8 border border-black px-1.5 py-1">No</th>
+                                <th className="border border-black px-1.5 py-1">Indikator Evaluasi Proses</th>
+                                <th className="w-40 border border-black px-1.5 py-1">Pilihan</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {previewPkg.rubrikEvaluasiProses.map((ind, idx) => (
+                                <tr key={ind}>
+                                  <td className="border border-black px-1.5 py-1 text-center">{idx + 1}</td>
+                                  <td className="border border-black px-1.5 py-1">{ind.replace(/^\d+\.\s*/, "")}</td>
+                                  <td className="border border-black px-1.5 py-1">[ ] Baik [ ] Cukup [ ] Kurang</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          <table className="compact-table w-full border-collapse border border-black text-left text-[10.5px]">
+                            <thead>
+                              <tr className="bg-slate-100">
+                                <th className="w-8 border border-black px-1.5 py-1">No</th>
+                                <th className="border border-black px-1.5 py-1">Indikator Evaluasi Hasil</th>
+                                <th className="w-40 border border-black px-1.5 py-1">Pilihan</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {previewPkg.rubrikEvaluasiHasil.map((ind, idx) => (
+                                <tr key={ind}>
+                                  <td className="border border-black px-1.5 py-1 text-center">{idx + 1}</td>
+                                  <td className="border border-black px-1.5 py-1">{ind.replace(/^\d+\.\s*/, "")}</td>
+                                  <td className="border border-black px-1.5 py-1">[ ] Sangat Baik [ ] Baik [ ] Kurang</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </PaperPreview>
             )}
